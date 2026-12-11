@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -551,19 +552,34 @@ def allotted(request):
 from django.shortcuts import get_object_or_404
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 
 # make sure these are imported at top of file
 # from .models import SubjectEntry, Staff, TimetableEntry
 # from django.conf import settings
 # DP = settings.DP
 
+def _parse_hour_set(hours_str):
+    """Parse a comma-separated hours string into a set of ints."""
+    hours = set()
+    for part in str(hours_str or "").split(","):
+        part = part.strip()
+        if part:
+            try:
+                hours.add(int(part))
+            except ValueError:
+                pass
+    return hours
+
+
 @login_required
 def get_free_staff(request, subject_id):
     dp = get_current_period(request)
     """
     Returns list of staff free for the subject's slot, plus their AI Rank, Reason,
-    and the number of slots that staff already has for the same subject.
-    JSON: [{id, name, count, rank, reason}, ...]
+    the number of slots that staff already has for the same subject, and
+    availability across other slots of the same class and subject.
+    JSON: [{id, name, count, rank, reason, slot_status, other_slots}, ...]
     """
     subject = get_object_or_404(SubjectEntry, id=subject_id, period=dp)
 
@@ -576,51 +592,53 @@ def get_free_staff(request, subject_id):
 
     # target info
     target_day = subject.day
-    try:
-        target_hours = set(int(x) for x in subject.allotted_hours.split(',') if x.strip() != '')
-    except Exception:
-        target_hours = set()
-    
-    target_subj = subject.subject_name.upper()
+    target_hours = _parse_hour_set(subject.allotted_hours)
+    target_subj = (subject.subject_name or "").strip().upper()
+    target_class = (subject.class_name or "").strip().upper()
+
+    # Sibling slots for the same class and subject in this period (excluding parallel same-time slots)
+    sibling_slots = []
+    for sib in SubjectEntry.objects.filter(period=dp).exclude(id=subject.id):
+        if (sib.class_name or "").strip().upper() != target_class:
+            continue
+        if (sib.subject_name or "").strip().upper() != target_subj:
+            continue
+        sib_hours = _parse_hour_set(sib.allotted_hours)
+        if sib.day == target_day and target_hours.intersection(sib_hours):
+            continue
+        sibling_slots.append((sib, sib_hours))
 
     staff_qs = Staff.objects.all().order_by('name')
-    
+
     # Pre-fetch all entries for the given period to avoid N+1 queries
     all_period_entries = TimetableEntry.objects.filter(subject__period=dp).select_related('staff', 'subject')
     entries_by_staff = {}
     for e in all_period_entries:
-        if e.staff_id not in entries_by_staff:
-            entries_by_staff[e.staff_id] = []
-        entries_by_staff[e.staff_id].append(e)
+        entries_by_staff.setdefault(e.staff_id, []).append(
+            (e, _parse_hour_set(e.subject.allotted_hours))
+        )
 
     free_staff = []
 
     for st in staff_qs:
-        # Check timetable for this staff
-        all_entries = entries_by_staff.get(st.id, [])
-        
+        entry_items = entries_by_staff.get(st.id, [])
+
         # 1) Time conflict
         busy = False
         total_hours_for_staff = 0
         subject_slot_count = 0
         same_batch = False
 
-        for e in all_entries:
-            try:
-                e_hours = [int(x) for x in e.subject.allotted_hours.split(',') if x.strip() != '']
-            except Exception:
-                e_hours = []
-                
+        for e, e_hours in entry_items:
             total_hours_for_staff += len(e_hours)
-            
-            if e.subject.subject_name.upper() == target_subj:
+
+            if (e.subject.subject_name or "").strip().upper() == target_subj:
                 subject_slot_count += len(e_hours)
-                if e.subject.class_name == subject.class_name:
+                if (e.subject.class_name or "").strip().upper() == target_class:
                     same_batch = True
-                    
-            if e.subject.day == target_day:
-                if target_hours.intersection(set(e_hours)):
-                    busy = True
+
+            if e.subject.day == target_day and target_hours.intersection(e_hours):
+                busy = True
 
         if busy:
             continue
@@ -629,20 +647,48 @@ def get_free_staff(request, subject_id):
         hours_needed = len(target_hours)
         max_hours = MAX_WORKLOAD.get(st.name, DEFAULT_MAX_WORKLOAD)
         if total_hours_for_staff + hours_needed > max_hours:
-            continue # Over workload
+            continue  # Over workload
 
         # 3) Subject entry limit
         limit = MAX_SUBJECT_ALLOTMENT.get(target_subj, 999)
-        # Count rows for this subject
-        rows_for_subject = sum(1 for e in all_entries if e.subject.subject_name.upper() == target_subj)
+        rows_for_subject = sum(
+            1 for e, _ in entry_items
+            if (e.subject.subject_name or "").strip().upper() == target_subj
+        )
         if rows_for_subject + 1 > limit:
             continue
+
+        # 4) Sibling slot availability for the same class & subject
+        if not sibling_slots:
+            slot_status = "single"
+            other_slots_info = []
+        else:
+            other_slots_info = []
+            all_sibs_ok = True
+            for sib, sib_hours in sibling_slots:
+                already_assigned = any(e.subject_id == sib.id for e, _ in entry_items)
+                if already_assigned:
+                    sib_state = "assigned"
+                else:
+                    sib_busy = any(
+                        e.subject.day == sib.day and sib_hours.intersection(e_hours)
+                        for e, e_hours in entry_items
+                    )
+                    sib_state = "busy" if sib_busy else "free"
+                    if sib_busy:
+                        all_sibs_ok = False
+                other_slots_info.append({
+                    "day": sib.day,
+                    "hours": sib.allotted_hours,
+                    "status": sib_state,
+                })
+            slot_status = "all_free" if all_sibs_ok else "other_busy"
 
         # Determine AI Rank
         rank = 3
         reason = "Available"
         prefs = STAFF_PREF.get(st.name, ["", ""])
-        
+
         if same_batch:
             rank = 1
             reason = "Same Batch"
@@ -661,11 +707,13 @@ def get_free_staff(request, subject_id):
             "name": st.name,
             "count": subject_slot_count,
             "rank": rank,
-            "reason": reason
+            "reason": reason,
+            "slot_status": slot_status,
+            "other_slots": other_slots_info,
         })
 
-    # Sort by rank ascending, then by current load ascending
-    free_staff.sort(key=lambda x: (x["rank"], x["count"]))
+    # Sort by rank ascending, preferring staff free for all slots, then current load ascending
+    free_staff.sort(key=lambda x: (x["rank"], 0 if x["slot_status"] == "all_free" else 1, x["count"]))
 
     return JsonResponse(free_staff, safe=False)
 
@@ -1657,6 +1705,7 @@ def dashboard_view(request):
 #staff count for hover
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from .models import TimetableEntry
 from django.conf import settings
 # DP removed
@@ -1756,6 +1805,58 @@ def quick_allocate(request, subject_id, staff_id):
 
     TimetableEntry.objects.create(staff=staff, subject=subject, user=request.user)
     return redirect("allotted")
+
+
+@login_required
+@require_POST
+def quick_allocate_bulk(request):
+    """Allocate multiple subject-staff selections from the Allotted Staff List page."""
+    dp = get_current_period(request)
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse(
+            {"allocated_count": 0, "errors": ["Invalid request payload."]},
+            status=400,
+        )
+
+    allocations = payload.get("allocations") or []
+    if not isinstance(allocations, list) or not allocations:
+        return JsonResponse(
+            {"allocated_count": 0, "errors": ["No staff selections provided."]},
+            status=400,
+        )
+
+    allocated_count = 0
+    errors = []
+
+    for item in allocations:
+        subject_id = item.get("subject_id")
+        staff_id = item.get("staff_id")
+        try:
+            subject = SubjectEntry.objects.get(id=subject_id, period=dp)
+            staff = Staff.objects.get(id=staff_id)
+        except (SubjectEntry.DoesNotExist, Staff.DoesNotExist, TypeError, ValueError):
+            errors.append(f"Invalid subject ({subject_id}) or staff ({staff_id}).")
+            continue
+
+        try:
+            TimetableEntry.objects.create(staff=staff, subject=subject, user=request.user)
+            allocated_count += 1
+        except ValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            errors.append(
+                f"{subject.class_name} - {subject.subject_name} "
+                f"({subject.day} {subject.allotted_hours}): {msg}"
+            )
+        except IntegrityError:
+            errors.append(
+                f"{subject.class_name} - {subject.subject_name} "
+                f"({subject.day} {subject.allotted_hours}): "
+                f"{staff.name} is already assigned to this subject."
+            )
+
+    return JsonResponse({"allocated_count": allocated_count, "errors": errors})
 
 
 @login_required

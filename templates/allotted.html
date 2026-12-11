@@ -34,6 +34,29 @@
             align-items: center;
             gap: 8px;
             background: #f6f6f6;
+            border: 1px solid #ddd;
+        }
+        .staff-label.slot-all-free {
+            background: #d4edda;
+            border: 1.5px solid #28a745;
+            color: #155724;
+        }
+        .staff-label.slot-other-busy {
+            background: #ffe8cc;
+            border: 1.5px solid #fd7e14;
+            color: #7c3a00;
+        }
+        .slot-legend {
+            font-size: 12px;
+            margin-bottom: 6px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .slot-legend-item {
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-weight: 600;
         }
         .staff-count { font-size: 11px; opacity: 0.85; color: #333; }
         .alloc-staff { margin-right: 10px; cursor: pointer; display:inline-block; padding:2px 6px; border-radius:4px; }
@@ -101,6 +124,7 @@
   </table>
 {% endfor %}
 
+{% csrf_token %}
 <button id="allocateBtn"
         onclick="allocateStaff()"
         style="position:fixed; bottom:20px; right:20px; background:green; color:white;
@@ -190,13 +214,36 @@ function loadFreeStaff(subjectId) {
                 return;
             }
 
+            const hasMultiSlot = data.some(
+                st => st.slot_status === "all_free" || st.slot_status === "other_busy"
+            );
             let html = "";
-            data.forEach(st => {
+            if (hasMultiSlot) {
                 html += `
-                  <label class="staff-item staff-label"
+                  <div class="slot-legend">
+                    <span class="slot-legend-item" style="background:#d4edda; border:1.5px solid #28a745; color:#155724;">
+                      Available for all slots
+                    </span>
+                    <span class="slot-legend-item" style="background:#ffe8cc; border:1.5px solid #fd7e14; color:#7c3a00;">
+                      Busy on other date/slot
+                    </span>
+                  </div>
+                `;
+            }
+
+            data.forEach(st => {
+                let statusClass = "";
+                if (st.slot_status === "all_free") statusClass = "slot-all-free";
+                else if (st.slot_status === "other_busy") statusClass = "slot-other-busy";
+
+                const otherSlotsJson = encodeURIComponent(JSON.stringify(st.other_slots || []));
+                html += `
+                  <label class="staff-item staff-label ${statusClass}"
                          data-staff-id="${st.id}"
                          data-subject-name="${subjName}"
-                         data-subject-day="${subjDay}">
+                         data-subject-day="${subjDay}"
+                         data-slot-status="${st.slot_status || 'single'}"
+                         data-other-slots="${otherSlotsJson}">
                      <input type="radio" name="staff_${subjectId}" value="${st.id}">
                      <span class="staff-name">${st.name}</span>
                      <span class="staff-count">(loading)</span>
@@ -241,6 +288,22 @@ function freeStaffEnter(e) {
         let html = `<strong>${lbl.querySelector(".staff-name").textContent}</strong><br>`;
         html += `${sc.count} slot(s) for ${subj}<br>`;
 
+        let otherSlots = [];
+        try {
+            otherSlots = JSON.parse(decodeURIComponent(lbl.dataset.otherSlots || "%5B%5D"));
+        } catch (_) {}
+
+        if (otherSlots.length) {
+            html += `<hr><strong>Other slot(s) for this class &amp; subject:</strong><br>`;
+            otherSlots.forEach(os => {
+                const label = os.status === "assigned" ? "Already assigned"
+                            : os.status === "free" ? "Free"
+                            : "Busy";
+                const color = os.status === "busy" ? "#ffb366" : "#8ce99a";
+                html += `• ${os.day} (${os.hours}): <span style="color:${color}; font-weight:bold;">${label}</span><br>`;
+            });
+        }
+
         if (dayLoad.entries.length) {
             html += `<hr><strong>Same day allocations:</strong><br>`;
             dayLoad.entries.forEach(x => {
@@ -256,14 +319,53 @@ function freeStaffEnter(e) {
 
 // ------------ ALLOCATE STAFF -------------
 function allocateStaff() {
-    if (!selectedSubject) return alert("Click + first");
+    const checkedInputs = Array.from(
+        document.querySelectorAll("[id^='staff_box_'] input[type='radio']:checked")
+    );
+    if (!checkedInputs.length) {
+        const anyBoxOpen = Array.from(document.querySelectorAll("[id^='staff_box_']"))
+            .some(box => box.style.display !== "none");
+        return alert(anyBoxOpen ? "Select at least one staff" : "Click + first and select staff");
+    }
 
-    const chosen = document.querySelector(`input[name='staff_${selectedSubject}']:checked`);
-    if (!chosen) return alert("Select a staff");
+    const allocations = checkedInputs.map(input => ({
+        subject_id: parseInt(input.closest("[id^='staff_box_']").dataset.subjectId, 10),
+        staff_id: parseInt(input.value, 10)
+    }));
 
-    localStorage.setItem("scrollPos", window.scrollY);
+    const btn = document.getElementById("allocateBtn");
+    btn.disabled = true;
+    btn.textContent = "Allocating...";
 
-    window.location.href = `/quick_allocate/${selectedSubject}/${chosen.value}/`;
+    const csrfInput = document.querySelector("[name='csrfmiddlewaretoken']");
+    const csrfToken = csrfInput ? csrfInput.value : "";
+
+    fetch("{% url 'quick_allocate_bulk' %}", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": csrfToken
+        },
+        body: JSON.stringify({ allocations: allocations })
+    })
+    .then(r => r.json().then(data => ({ ok: r.ok, data })))
+    .then(({ ok, data }) => {
+        if (data.errors && data.errors.length) {
+            alert(data.errors.join("\n"));
+        }
+        if (data.allocated_count > 0) {
+            localStorage.setItem("scrollPos", window.scrollY);
+            window.location.reload();
+        } else {
+            btn.disabled = false;
+            btn.textContent = "Allocate";
+        }
+    })
+    .catch(() => {
+        alert("Allocation failed. Please try again.");
+        btn.disabled = false;
+        btn.textContent = "Allocate";
+    });
 }
 
 function confirmDelete() {
