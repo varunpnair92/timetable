@@ -485,30 +485,55 @@ def timetable(request):
 # ============================================================
 
 
+def _hours_sort_key(hours_str):
+    """Return a comparable tuple for comma-separated hour strings."""
+    parts = []
+    for part in str(hours_str or "").split(","):
+        part = part.strip()
+        if part.isdigit():
+            parts.append((0, int(part), ""))
+        elif part:
+            parts.append((1, 0, part))
+    return tuple(parts)
+
+
 @login_required(login_url="/")
 def allotted(request):
     dp = get_current_period(request)
-    subjects = SubjectEntry.objects.filter(period=dp)
+    day_order = {"M": 0, "T": 1, "W": 2, "Th": 3, "F": 4}
+    subjects = sorted(
+        SubjectEntry.objects.filter(period=dp),
+        key=lambda s: (
+            class_sort_key((s.class_name or "").strip()),
+            (s.subject_name or "").strip().upper(),
+            day_order.get(s.day, 99),
+            _hours_sort_key(s.allotted_hours),
+            s.id,
+        ),
+    )
     staff_list = Staff.objects.all()
+
+    alloc_by_subject = {}
+    for alloc in (
+        TimetableEntry.objects.select_related("staff")
+        .filter(subject__period=dp)
+        .order_by("staff__name", "id")
+    ):
+        alloc_by_subject.setdefault(alloc.subject_id, []).append(alloc.staff)
 
     class_data = {}
 
     for subject in subjects:
-        class_name = subject.class_name
+        class_name = (subject.class_name or "").strip()
 
         if class_name not in class_data:
             class_data[class_name] = []
-
-        allocations = TimetableEntry.objects.filter(
-            subject=subject, subject__period=dp
-        )
-        allocated_staff = [a.staff for a in allocations]
 
         class_data[class_name].append(
             {
                 "subject_id": subject.id,
                 "subject_name": subject.subject_name,
-                "allocated_staff": allocated_staff,
+                "allocated_staff": alloc_by_subject.get(subject.id, []),
                 "all_staff": staff_list,
                 "day": subject.day,
                 "allotted_hours": subject.allotted_hours,
