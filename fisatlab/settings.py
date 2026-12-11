@@ -91,6 +91,7 @@ DATABASES = {
         'PASSWORD': 'psc',  # Your database password
         'HOST': '13.61.176.252',  # Set to empty string for localhost
         'PORT': '',  # Set to empty string for default
+        'CONN_MAX_AGE': 60,
     }
 }
 

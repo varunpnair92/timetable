@@ -99,8 +99,11 @@
           {% for st in subject.allocated_staff %}
             <span class="alloc-staff"
                   data-staff-id="{{ st.id }}"
+                  data-staff-name="{{ st.name }}"
                   data-subject-name="{{ subject.subject_name }}"
-                  data-subject-day="{{ subject.day }}">
+                  data-subject-day="{{ subject.day }}"
+                  data-subject-count="{{ st.subject_count }}"
+                  data-day-entries="{{ st.day_entries_json }}">
                 {{ st.name }}
                 <a href="{% url 'quick_delete_staff' st.id subject.subject_id %}"
                    onclick="return confirmDelete()" style="color:red; font-weight:bold; margin-left:6px;">
@@ -158,30 +161,29 @@ const tooltip = document.getElementById("tooltip");
 // ------------ ALLOCATED STAFF TOOLTIP -------------
 function allocatedEnter(e) {
     const el = e.currentTarget;
-    const staffId = el.dataset.staffId;
+    const staffName = el.dataset.staffName || el.textContent.trim();
     const subj = el.dataset.subjectName;
     const day = el.dataset.subjectDay;
+    const count = el.dataset.subjectCount || 0;
 
-    tooltip.innerHTML = "Loading...";
+    let dayEntries = [];
+    try {
+        dayEntries = JSON.parse(el.dataset.dayEntries || "[]");
+    } catch (_) {}
+
+    let html = `<strong>${staffName}</strong><br>`;
+    html += `${count} slot(s) for ${subj}<br>`;
+
+    if (dayEntries.length) {
+        html += `<hr><strong>Same day allocations:</strong><br>`;
+        dayEntries.forEach(x => {
+            html += `• ${x.subject} (${x.hours})<br>`;
+        });
+    } else {
+        html += `<hr>No allocations on ${day}`;
+    }
+    tooltip.innerHTML = html;
     tooltip.style.display = "block";
-
-    Promise.all([
-        fetch(`/staff_subject_count/?staff_id=${staffId}&subject=${subj}`).then(r=>r.json()),
-        fetch(`/staff_day_load/${staffId}/${day}/`).then(r=>r.json())
-    ]).then(([subCount, dayLoad]) => {
-        let html = `<strong>${el.textContent.trim()}</strong><br>`;
-        html += `${subCount.count} slot(s) for ${subj}<br>`;
-
-        if (dayLoad.entries.length) {
-            html += `<hr><strong>Same day allocations:</strong><br>`;
-            dayLoad.entries.forEach(x => {
-                html += `• ${x.subject} (${x.hours})<br>`;
-            });
-        } else {
-            html += `<hr>No allocations on this day`;
-        }
-        tooltip.innerHTML = html;
-    });
 }
 
 // ------------ MOVE TOOLTIP -------------
@@ -237,33 +239,27 @@ function loadFreeStaff(subjectId) {
                 else if (st.slot_status === "other_busy") statusClass = "slot-other-busy";
 
                 const otherSlotsJson = encodeURIComponent(JSON.stringify(st.other_slots || []));
+                const dayEntriesJson = encodeURIComponent(JSON.stringify(st.day_entries || []));
+                const subjCount = st.subject_entry_count !== undefined ? st.subject_entry_count : st.count;
                 html += `
                   <label class="staff-item staff-label ${statusClass}"
                          data-staff-id="${st.id}"
                          data-subject-name="${subjName}"
                          data-subject-day="${subjDay}"
+                         data-subject-count="${subjCount}"
                          data-slot-status="${st.slot_status || 'single'}"
-                         data-other-slots="${otherSlotsJson}">
+                         data-other-slots="${otherSlotsJson}"
+                         data-day-entries="${dayEntriesJson}">
                      <input type="radio" name="staff_${subjectId}" value="${st.id}">
                      <span class="staff-name">${st.name}</span>
-                     <span class="staff-count">(loading)</span>
+                     <span class="staff-count">(${subjCount})</span>
                   </label>
                 `;
             });
 
             box.innerHTML = html;
 
-            // Now fetch counts and attach hover
             box.querySelectorAll(".staff-item").forEach(lbl => {
-                const sid = lbl.dataset.staffId;
-
-                // Load subject count
-                fetch(`/staff_subject_count/?staff_id=${sid}&subject=${subjName}`)
-                    .then(r=>r.json())
-                    .then(obj=>{
-                        lbl.querySelector(".staff-count").innerHTML = `(${obj.count})`;
-                    });
-
                 lbl.addEventListener("mouseenter", freeStaffEnter);
                 lbl.addEventListener("mousemove", moveTooltip);
                 lbl.addEventListener("mouseleave", hideTooltip);
@@ -274,47 +270,44 @@ function loadFreeStaff(subjectId) {
 // ------------ FREE STAFF TOOLTIP -------------
 function freeStaffEnter(e) {
     const lbl = e.currentTarget;
-    const staffId = lbl.dataset.staffId;
     const subj = lbl.dataset.subjectName;
     const day = lbl.dataset.subjectDay;
+    const count = lbl.dataset.subjectCount || 0;
 
+    let otherSlots = [];
+    let dayEntries = [];
+    try {
+        otherSlots = JSON.parse(decodeURIComponent(lbl.dataset.otherSlots || "%5B%5D"));
+    } catch (_) {}
+    try {
+        dayEntries = JSON.parse(decodeURIComponent(lbl.dataset.dayEntries || "%5B%5D"));
+    } catch (_) {}
+
+    let html = `<strong>${lbl.querySelector(".staff-name").textContent}</strong><br>`;
+    html += `${count} slot(s) for ${subj}<br>`;
+
+    if (otherSlots.length) {
+        html += `<hr><strong>Other slot(s) for this class &amp; subject:</strong><br>`;
+        otherSlots.forEach(os => {
+            const label = os.status === "assigned" ? "Already assigned"
+                        : os.status === "free" ? "Free"
+                        : "Busy";
+            const color = os.status === "busy" ? "#ffb366" : "#8ce99a";
+            html += `• ${os.day} (${os.hours}): <span style="color:${color}; font-weight:bold;">${label}</span><br>`;
+        });
+    }
+
+    if (dayEntries.length) {
+        html += `<hr><strong>Same day allocations:</strong><br>`;
+        dayEntries.forEach(x => {
+            html += `• ${x.subject} (${x.hours})<br>`;
+        });
+    } else {
+        html += `<hr>No allocations on ${day}`;
+    }
+
+    tooltip.innerHTML = html;
     tooltip.style.display = "block";
-    tooltip.innerHTML = "Loading...";
-
-    Promise.all([
-        fetch(`/staff_subject_count/?staff_id=${staffId}&subject=${subj}`).then(r=>r.json()),
-        fetch(`/staff_day_load/${staffId}/${day}/`).then(r=>r.json())
-    ]).then(([sc, dayLoad])=>{
-        let html = `<strong>${lbl.querySelector(".staff-name").textContent}</strong><br>`;
-        html += `${sc.count} slot(s) for ${subj}<br>`;
-
-        let otherSlots = [];
-        try {
-            otherSlots = JSON.parse(decodeURIComponent(lbl.dataset.otherSlots || "%5B%5D"));
-        } catch (_) {}
-
-        if (otherSlots.length) {
-            html += `<hr><strong>Other slot(s) for this class &amp; subject:</strong><br>`;
-            otherSlots.forEach(os => {
-                const label = os.status === "assigned" ? "Already assigned"
-                            : os.status === "free" ? "Free"
-                            : "Busy";
-                const color = os.status === "busy" ? "#ffb366" : "#8ce99a";
-                html += `• ${os.day} (${os.hours}): <span style="color:${color}; font-weight:bold;">${label}</span><br>`;
-            });
-        }
-
-        if (dayLoad.entries.length) {
-            html += `<hr><strong>Same day allocations:</strong><br>`;
-            dayLoad.entries.forEach(x => {
-                html += `• ${x.subject} (${x.hours})<br>`;
-            });
-        } else {
-            html += `<hr>No allocations on ${day}`;
-        }
-
-        tooltip.innerHTML = html;
-    });
 }
 
 // ------------ ALLOCATE STAFF -------------
