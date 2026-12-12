@@ -3,7 +3,7 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.db import IntegrityError, transaction
@@ -512,15 +512,27 @@ def allotted(request):
             s.id,
         ),
     )
-    staff_list = Staff.objects.all()
 
     alloc_by_subject = {}
+    staff_subj_counts = {}
+    staff_day_entries = {}
     for alloc in (
-        TimetableEntry.objects.select_related("staff")
+        TimetableEntry.objects.select_related("staff", "subject")
         .filter(subject__period=dp)
         .order_by("staff__name", "id")
     ):
         alloc_by_subject.setdefault(alloc.subject_id, []).append(alloc.staff)
+        subj_key = (alloc.subject.subject_name or "").strip().upper()
+        if alloc.user_id == request.user.id:
+            count_key = (alloc.staff_id, subj_key)
+            staff_subj_counts[count_key] = staff_subj_counts.get(count_key, 0) + 1
+        day_key = (alloc.staff_id, alloc.subject.day)
+        staff_day_entries.setdefault(day_key, []).append(
+            {
+                "subject": alloc.subject.subject_name,
+                "hours": alloc.subject.allotted_hours,
+            }
+        )
 
     class_data = {}
 
@@ -530,12 +542,24 @@ def allotted(request):
         if class_name not in class_data:
             class_data[class_name] = []
 
+        subj_key = (subject.subject_name or "").strip().upper()
+        allocated_staff = [
+            {
+                "id": st.id,
+                "name": st.name,
+                "subject_count": staff_subj_counts.get((st.id, subj_key), 0),
+                "day_entries_json": json.dumps(
+                    staff_day_entries.get((st.id, subject.day), [])
+                ),
+            }
+            for st in alloc_by_subject.get(subject.id, [])
+        ]
+
         class_data[class_name].append(
             {
                 "subject_id": subject.id,
                 "subject_name": subject.subject_name,
-                "allocated_staff": alloc_by_subject.get(subject.id, []),
-                "all_staff": staff_list,
+                "allocated_staff": allocated_staff,
                 "day": subject.day,
                 "allotted_hours": subject.allotted_hours,
             }
@@ -581,7 +605,10 @@ def get_free_staff(request, subject_id):
     availability across other slots of the same class and subject.
     JSON: [{id, name, count, rank, reason, slot_status, other_slots}, ...]
     """
-    subject = get_object_or_404(SubjectEntry, id=subject_id, period=dp)
+    period_subjects = list(SubjectEntry.objects.filter(period=dp))
+    subject = next((s for s in period_subjects if s.id == subject_id), None)
+    if subject is None:
+        raise Http404("SubjectEntry not found")
 
     RULES = load_rules()
     STAFF_PREF = RULES.get("PREFERENCES", {})
@@ -598,7 +625,9 @@ def get_free_staff(request, subject_id):
 
     # Sibling slots for the same class and subject in this period (excluding parallel same-time slots)
     sibling_slots = []
-    for sib in SubjectEntry.objects.filter(period=dp).exclude(id=subject.id):
+    for sib in period_subjects:
+        if sib.id == subject.id:
+            continue
         if (sib.class_name or "").strip().upper() != target_class:
             continue
         if (sib.subject_name or "").strip().upper() != target_subj:
@@ -627,18 +656,27 @@ def get_free_staff(request, subject_id):
         busy = False
         total_hours_for_staff = 0
         subject_slot_count = 0
+        user_subject_entry_count = 0
         same_batch = False
+        day_entries = []
 
         for e, e_hours in entry_items:
             total_hours_for_staff += len(e_hours)
 
             if (e.subject.subject_name or "").strip().upper() == target_subj:
                 subject_slot_count += len(e_hours)
+                if e.user_id == request.user.id:
+                    user_subject_entry_count += 1
                 if (e.subject.class_name or "").strip().upper() == target_class:
                     same_batch = True
 
-            if e.subject.day == target_day and target_hours.intersection(e_hours):
-                busy = True
+            if e.subject.day == target_day:
+                day_entries.append({
+                    "subject": e.subject.subject_name,
+                    "hours": e.subject.allotted_hours,
+                })
+                if target_hours.intersection(e_hours):
+                    busy = True
 
         if busy:
             continue
@@ -706,6 +744,8 @@ def get_free_staff(request, subject_id):
             "id": st.id,
             "name": st.name,
             "count": subject_slot_count,
+            "subject_entry_count": user_subject_entry_count,
+            "day_entries": day_entries,
             "rank": rank,
             "reason": reason,
             "slot_status": slot_status,
