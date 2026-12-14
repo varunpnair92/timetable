@@ -230,6 +230,8 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     for s in staff_list:
         if len(selected) >= required:
             break
+        if s in selected:
+            continue
         sid = s.id
         if staff_stats[sid]["batch_counts"].get(key_batch, 0) > 0:
             if pick(s):
@@ -242,6 +244,8 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     for s in staff_list:
         if len(selected) >= required:
             break
+        if s in selected:
+            continue
         prefs = STAFF_PREF.get(s.name, ["", ""])
         if prefs and prefs[0].upper() == subj and pick(s):
             selected.append(s)
@@ -253,6 +257,8 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     for s in staff_list:
         if len(selected) >= required:
             break
+        if s in selected:
+            continue
         prefs = STAFF_PREF.get(s.name, ["", ""])
         if len(prefs) > 1 and prefs[1].upper() == subj and pick(s):
             selected.append(s)
@@ -265,18 +271,10 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
         for s in staff_list:
             if len(selected) >= required:
                 break
+            if s in selected:
+                continue
             if pick(s):
                 selected.append(s)
-
-        if len(selected) == required:
-            return selected
-
-    # 4️⃣ FALLBACK → ANY ELIGIBLE STAFF
-    for s in staff_list:
-        if len(selected) >= required:
-            break
-        if pick(s):
-            selected.append(s)
 
     return selected
 
