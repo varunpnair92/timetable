@@ -1859,6 +1859,40 @@ def quick_allocate(request, subject_id, staff_id):
     return redirect("allotted")
 
 
+@login_required(login_url="/")
+def split_allotment_settings_view(request):
+    """GUI to toggle per-subject split-hour allotment for the active semester."""
+    dp = get_current_period(request)
+    if request.method == "POST":
+        selected_ids = [
+            int(x) for x in request.POST.getlist("split_ids") if str(x).isdigit()
+        ]
+        SubjectEntry.objects.filter(period=dp).update(allow_split_allotment=False)
+        if selected_ids:
+            SubjectEntry.objects.filter(period=dp, id__in=selected_ids).update(
+                allow_split_allotment=True
+            )
+        messages.success(request, "Split-hour allotment settings saved.")
+        return redirect("split_allotment_settings")
+
+    day_order = {"M": 0, "T": 1, "W": 2, "Th": 3, "F": 4}
+    subjects = sorted(
+        SubjectEntry.objects.filter(period=dp),
+        key=lambda s: (
+            class_sort_key((s.class_name or "").strip()),
+            (s.subject_name or "").strip().upper(),
+            day_order.get(s.day, 99),
+            _hours_sort_key(s.allotted_hours),
+            s.id,
+        ),
+    )
+    return render(
+        request,
+        "split_allotment_settings.html",
+        {"subjects": subjects, "current_period": dp},
+    )
+
+
 @login_required
 @require_POST
 def quick_allocate_bulk(request):
