@@ -266,12 +266,15 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     if len(selected) == required:
         return selected
 
-    # 3️⃣ COMMON SUBJECTS (C, IT, COA) – any senior free staff
+    # 3️⃣ COMMON SUBJECTS (C, IT, COA) – only staff present in STAFF_PREF
     if subj in COMMON_SUBJECTS:
         for s in staff_list:
             if len(selected) >= required:
                 break
             if s in selected:
+                continue
+            prefs = STAFF_PREF.get(s.name, [])
+            if not any(p.strip() for p in prefs if p):
                 continue
             if pick(s):
                 selected.append(s)
