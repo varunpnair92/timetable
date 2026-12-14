@@ -364,7 +364,7 @@ def timetable(request):
         for entry in timetable_entries:
             subject_entry = entry.subject
 
-            hours = subject_entry.allotted_hours.split(",")
+            hours = [h.strip() for h in entry.get_effective_hours_str().split(",") if h.strip()]
             workload += len(hours)
 
             day = subject_entry.day
@@ -521,7 +521,7 @@ def allotted(request):
         .filter(subject__period=dp)
         .order_by("staff__name", "id")
     ):
-        alloc_by_subject.setdefault(alloc.subject_id, []).append(alloc.staff)
+        alloc_by_subject.setdefault(alloc.subject_id, []).append(alloc)
         subj_key = (alloc.subject.subject_name or "").strip().upper()
         if alloc.user_id == request.user.id:
             count_key = (alloc.staff_id, subj_key)
@@ -530,7 +530,7 @@ def allotted(request):
         staff_day_entries.setdefault(day_key, []).append(
             {
                 "subject": alloc.subject.subject_name,
-                "hours": alloc.subject.allotted_hours,
+                "hours": alloc.get_effective_hours_str(),
             }
         )
 
@@ -545,14 +545,15 @@ def allotted(request):
         subj_key = (subject.subject_name or "").strip().upper()
         allocated_staff = [
             {
-                "id": st.id,
-                "name": st.name,
-                "subject_count": staff_subj_counts.get((st.id, subj_key), 0),
+                "id": alloc.staff.id,
+                "name": alloc.staff.name,
+                "split_hours": (alloc.allotted_hours or "").strip(),
+                "subject_count": staff_subj_counts.get((alloc.staff.id, subj_key), 0),
                 "day_entries_json": json.dumps(
-                    staff_day_entries.get((st.id, subject.day), [])
+                    staff_day_entries.get((alloc.staff.id, subject.day), [])
                 ),
             }
-            for st in alloc_by_subject.get(subject.id, [])
+            for alloc in alloc_by_subject.get(subject.id, [])
         ]
 
         class_data[class_name].append(
@@ -562,6 +563,7 @@ def allotted(request):
                 "allocated_staff": allocated_staff,
                 "day": subject.day,
                 "allotted_hours": subject.allotted_hours,
+                "allow_split": subject.allow_split_allotment,
             }
         )
 
@@ -644,7 +646,7 @@ def get_free_staff(request, subject_id):
     entries_by_staff = {}
     for e in all_period_entries:
         entries_by_staff.setdefault(e.staff_id, []).append(
-            (e, _parse_hour_set(e.subject.allotted_hours))
+            (e, _parse_hour_set(e.get_effective_hours_str()))
         )
 
     free_staff = []
@@ -653,7 +655,7 @@ def get_free_staff(request, subject_id):
         entry_items = entries_by_staff.get(st.id, [])
 
         # 1) Time conflict
-        busy = False
+        busy_hours_on_day = set()
         total_hours_for_staff = 0
         subject_slot_count = 0
         user_subject_entry_count = 0
@@ -673,28 +675,35 @@ def get_free_staff(request, subject_id):
             if e.subject.day == target_day:
                 day_entries.append({
                     "subject": e.subject.subject_name,
-                    "hours": e.subject.allotted_hours,
+                    "hours": e.get_effective_hours_str(),
                 })
-                if target_hours.intersection(e_hours):
-                    busy = True
+                busy_hours_on_day.update(target_hours.intersection(e_hours))
 
-        if busy:
-            continue
+        if subject.allow_split_allotment:
+            free_hours_for_slot = sorted(target_hours - busy_hours_on_day)
+            if not free_hours_for_slot:
+                continue
+            hours_needed = len(free_hours_for_slot)
+        else:
+            if busy_hours_on_day:
+                continue
+            free_hours_for_slot = sorted(target_hours)
+            hours_needed = len(target_hours)
 
         # 2) Workload check
-        hours_needed = len(target_hours)
         max_hours = MAX_WORKLOAD.get(st.name, DEFAULT_MAX_WORKLOAD)
         if total_hours_for_staff + hours_needed > max_hours:
             continue  # Over workload
 
-        # 3) Subject entry limit
-        limit = MAX_SUBJECT_ALLOTMENT.get(target_subj, 999)
-        rows_for_subject = sum(
-            1 for e, _ in entry_items
-            if (e.subject.subject_name or "").strip().upper() == target_subj
-        )
-        if rows_for_subject + 1 > limit:
-            continue
+        # 3) Subject entry limit (bypassed when split allotment exception is enabled)
+        if not subject.allow_split_allotment:
+            limit = MAX_SUBJECT_ALLOTMENT.get(target_subj, 999)
+            rows_for_subject = sum(
+                1 for e, _ in entry_items
+                if (e.subject.subject_name or "").strip().upper() == target_subj
+            )
+            if rows_for_subject + 1 > limit:
+                continue
 
         # 4) Sibling slot availability for the same class & subject
         if not sibling_slots:
@@ -750,6 +759,9 @@ def get_free_staff(request, subject_id):
             "reason": reason,
             "slot_status": slot_status,
             "other_slots": other_slots_info,
+            "allow_split": subject.allow_split_allotment,
+            "slot_hours": sorted(target_hours),
+            "free_hours": free_hours_for_slot,
         })
 
     # Sort by rank ascending, preferring staff free for all slots, then current load ascending
@@ -1880,8 +1892,16 @@ def quick_allocate_bulk(request):
             errors.append(f"Invalid subject ({subject_id}) or staff ({staff_id}).")
             continue
 
+        split_hours = (item.get("hours") or "").strip()
+        effective_split = split_hours if subject.allow_split_allotment and split_hours else ""
+
         try:
-            TimetableEntry.objects.create(staff=staff, subject=subject, user=request.user)
+            TimetableEntry.objects.create(
+                staff=staff,
+                subject=subject,
+                allotted_hours=effective_split,
+                user=request.user,
+            )
             allocated_count += 1
         except ValidationError as exc:
             msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
@@ -2373,7 +2393,7 @@ def export_final_workload(request):
     )
 
     for e in entries:
-        hrs = len(e.subject.allotted_hours.split(","))
+        hrs = len([h for h in e.get_effective_hours_str().split(",") if h.strip()])
         key = (e.subject.subject_name.strip(), e.subject.class_name.strip())
         staff_map[e.staff.name][key] += hrs
 

@@ -75,6 +75,10 @@ class SubjectEntry(models.Model):
     allotted_hours = models.CharField(max_length=10)  # e.g., '1,2,3' or '4,5,6'
     period = models.CharField(max_length=20, default='2025-dec')
     is_auto_assigned = models.BooleanField(default=False)
+    allow_split_allotment = models.BooleanField(
+        default=False,
+        help_text="Allow splitting hours of this slot across staff (e.g., 3 only from 3,4).",
+    )
 
 
     
@@ -109,7 +113,11 @@ class TimetableEntry(models.Model):
     id = models.AutoField(primary_key=True, db_column="tid")
     staff = models.ForeignKey(Staff, on_delete=models.CASCADE, db_column="staffid")
     subject = models.ForeignKey(SubjectEntry, on_delete=models.CASCADE, db_column="subjectid")
+    allotted_hours = models.CharField(max_length=20, blank=True, default="")
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True)
+
+    def get_effective_hours_str(self):
+        return (self.allotted_hours or "").strip() or self.subject.allotted_hours
 
     def __str__(self):
         return f"{self.staff.name} - {self.subject.subject_name} "
@@ -118,20 +126,28 @@ class TimetableEntry(models.Model):
         db_table = 'timetableentry'
         unique_together = (('staff', 'subject'),)
     def clean(self):
-        # Check if subject is assigned to more than 2 staff members
-        if self.subject_id is not None:
-            existing_entries = TimetableEntry.objects.filter(subject=self.subject, subject__period=self.subject.period)
+        # Check if subject is assigned to more than 2 staff members (unless split allotment is enabled)
+        if self.subject_id is not None and not self.subject.allow_split_allotment:
+            existing_entries = TimetableEntry.objects.filter(
+                subject=self.subject, subject__period=self.subject.period
+            ).exclude(pk=self.pk)
             if existing_entries.count() >= 2:
                 raise ValidationError('This subject already has two staff members assigned.')
 
         # Check for overlapping hours for the same staff on the same day
         if self.staff_id is not None and self.subject_id is not None:
             subject_day = self.subject.day
-            subject_hours = set(map(int, self.subject.allotted_hours.split(',')))
-            existing_entries = TimetableEntry.objects.filter(staff=self.staff, subject__day=subject_day, subject__period=self.subject.period)
+            subject_hours = set(
+                int(x.strip()) for x in self.get_effective_hours_str().split(',') if x.strip()
+            )
+            existing_entries = TimetableEntry.objects.filter(
+                staff=self.staff, subject__day=subject_day, subject__period=self.subject.period
+            ).exclude(pk=self.pk)
 
             for entry in existing_entries:
-                existing_hours = set(map(int, entry.subject.allotted_hours.split(',')))
+                existing_hours = set(
+                    int(x.strip()) for x in entry.get_effective_hours_str().split(',') if x.strip()
+                )
                 if subject_hours.intersection(existing_hours):
                     raise ValidationError(
                         f'Staff {self.staff.name} is already assigned to hours {existing_hours.intersection(subject_hours)} '

@@ -104,7 +104,7 @@
                   data-subject-day="{{ subject.day }}"
                   data-subject-count="{{ st.subject_count }}"
                   data-day-entries="{{ st.day_entries_json }}">
-                {{ st.name }}
+                {{ st.name }}{% if st.split_hours %} ({{ st.split_hours }}){% endif %}
                 <a href="{% url 'quick_delete_staff' st.id subject.subject_id %}"
                    onclick="return confirmDelete()" style="color:red; font-weight:bold; margin-left:6px;">
                    –
@@ -241,6 +241,19 @@ function loadFreeStaff(subjectId) {
                 const otherSlotsJson = encodeURIComponent(JSON.stringify(st.other_slots || []));
                 const dayEntriesJson = encodeURIComponent(JSON.stringify(st.day_entries || []));
                 const subjCount = st.subject_entry_count !== undefined ? st.subject_entry_count : st.count;
+                let splitHoursHtml = "";
+                if (st.allow_split && Array.isArray(st.slot_hours) && st.slot_hours.length) {
+                    const freeSet = new Set(st.free_hours || []);
+                    splitHoursHtml = `<span class="split-hours" style="margin-left:4px; font-size:11px;">` +
+                        st.slot_hours.map(h => {
+                            const isFree = freeSet.has(h);
+                            return `<label style="margin-left:3px; cursor:${isFree ? 'pointer' : 'not-allowed'}; opacity:${isFree ? '1' : '0.45'};">` +
+                                `<input type="checkbox" class="split-hour-cb" data-staff-id="${st.id}" value="${h}" ${isFree ? 'checked' : 'disabled'}>H${h}` +
+                                `</label>`;
+                        }).join("") +
+                        `</span>`;
+                }
+
                 html += `
                   <label class="staff-item staff-label ${statusClass}"
                          data-staff-id="${st.id}"
@@ -253,6 +266,7 @@ function loadFreeStaff(subjectId) {
                      <input type="radio" name="staff_${subjectId}" value="${st.id}">
                      <span class="staff-name">${st.name}</span>
                      <span class="staff-count">(${subjCount})</span>
+                     ${splitHoursHtml}
                   </label>
                 `;
             });
@@ -321,10 +335,17 @@ function allocateStaff() {
         return alert(anyBoxOpen ? "Select at least one staff" : "Click + first and select staff");
     }
 
-    const allocations = checkedInputs.map(input => ({
-        subject_id: parseInt(input.closest("[id^='staff_box_']").dataset.subjectId, 10),
-        staff_id: parseInt(input.value, 10)
-    }));
+    const allocations = checkedInputs.map(input => {
+        const box = input.closest("[id^='staff_box_']");
+        const label = input.closest(".staff-item");
+        const hourCbs = label ? Array.from(label.querySelectorAll(".split-hour-cb:checked")) : [];
+        const hours = hourCbs.map(cb => cb.value).join(",");
+        return {
+            subject_id: parseInt(box.dataset.subjectId, 10),
+            staff_id: parseInt(input.value, 10),
+            hours: hours
+        };
+    });
 
     const btn = document.getElementById("allocateBtn");
     btn.disabled = true;
