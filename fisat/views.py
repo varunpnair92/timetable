@@ -1924,6 +1924,208 @@ def quick_allocate(request, subject_id, staff_id):
 
 
 @login_required(login_url="/")
+def dummy_timetable_view(request):
+    """Import TimetableEntry CSV into session as a dummy preview, and apply to DB on confirmation."""
+    dp = get_current_period(request)
+
+    if request.method == "POST":
+        action = request.POST.get("action", "preview")
+
+        if action == "clear":
+            request.session.pop("dummy_allotments", None)
+            messages.info(request, "Dummy allotment cleared.")
+            return redirect("dummy_timetable")
+
+        if action == "apply":
+            dummy_rows = request.session.get("dummy_allotments", [])
+            if not dummy_rows:
+                messages.error(request, "No dummy allotments to apply.")
+                return redirect("dummy_timetable")
+
+            created_count = 0
+            skipped_count = 0
+            errors = []
+
+            for row in dummy_rows:
+                staff_id = row.get("staff_id")
+                subject_id = row.get("subject_id")
+                try:
+                    staff = Staff.objects.get(id=staff_id)
+                    subject = SubjectEntry.objects.get(id=subject_id)
+                except (Staff.DoesNotExist, SubjectEntry.DoesNotExist, TypeError, ValueError):
+                    errors.append(f"Invalid staff ({staff_id}) or subject ({subject_id}).")
+                    continue
+
+                if TimetableEntry.objects.filter(staff=staff, subject=subject).exists():
+                    skipped_count += 1
+                    continue
+
+                try:
+                    TimetableEntry.objects.create(
+                        staff=staff,
+                        subject=subject,
+                        allotted_hours=row.get("allotted_hours", ""),
+                        user_id=row.get("user_id") or request.user.id,
+                    )
+                    created_count += 1
+                except ValidationError as exc:
+                    msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                    errors.append(f"{staff.name} - {subject.subject_name} ({subject.class_name}): {msg}")
+
+            request.session.pop("dummy_allotments", None)
+            messages.success(
+                request,
+                f"Applied dummy allotments to database: {created_count} created, {skipped_count} already existed.",
+            )
+            if errors:
+                messages.warning(request, "Some rows could not be applied: " + " | ".join(errors[:5]))
+            return redirect("timetable")
+
+        # Default action: preview CSV
+        csv_text = request.POST.get("csv_text", "").strip()
+        uploaded = request.FILES.get("csv_file")
+        if uploaded:
+            csv_text = uploaded.read().decode("utf-8-sig", errors="replace").strip()
+
+        if not csv_text:
+            messages.error(request, "Please paste CSV data or upload a CSV file.")
+            return redirect("dummy_timetable")
+
+        reader = csv.DictReader(io.StringIO(csv_text))
+        parsed = []
+        for row in reader:
+            norm = {str(k).strip().lower(): (v or "").strip() for k, v in row.items() if k is not None}
+            sid = norm.get("staffid") or norm.get("staff_id")
+            subid = norm.get("subjectid") or norm.get("subject_id")
+            uid = norm.get("user_id") or norm.get("userid")
+            hrs = norm.get("allotted_hours", "")
+            if sid and subid and sid.isdigit() and subid.isdigit():
+                parsed.append({
+                    "staff_id": int(sid),
+                    "subject_id": int(subid),
+                    "user_id": int(uid) if uid and uid.isdigit() else request.user.id,
+                    "allotted_hours": hrs,
+                })
+
+        if not parsed:
+            messages.error(request, "No valid rows found. Expected columns: staffid, subjectid.")
+            return redirect("dummy_timetable")
+
+        request.session["dummy_allotments"] = parsed
+        messages.success(request, f"Loaded {len(parsed)} dummy allotment rows for preview.")
+        return redirect("dummy_timetable")
+
+    # GET: render dummy timetable preview
+    dummy_rows = request.session.get("dummy_allotments", [])
+    try:
+        sem = Semester.objects.get(name=dp)
+        layout_type = sem.layout_type
+    except Semester.DoesNotExist:
+        layout_type = "classic"
+
+    staff_map = {s.id: s for s in Staff.objects.all().order_by("id")}
+    subject_map = {s.id: s for s in SubjectEntry.objects.filter(id__in=[r["subject_id"] for r in dummy_rows])}
+
+    rows_by_staff = {}
+    for r in dummy_rows:
+        st = staff_map.get(r["staff_id"])
+        sub = subject_map.get(r["subject_id"])
+        if st and sub:
+            rows_by_staff.setdefault(st.id, []).append((sub, r.get("allotted_hours", "")))
+
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    day_to_row = {"M": 0, "T": 1, "W": 2, "Th": 3, "F": 4}
+    staff_timetables = {}
+
+    for st_id, st in staff_map.items():
+        if dummy_rows and st_id not in rows_by_staff:
+            continue
+        if layout_type == "new":
+            timetable_slots = [
+                [{"hour_label": f"H{i}", "lab": None, "class_name": None, "subject": None, "colspan": 1} for i in range(1, 7)]
+                for _ in days
+            ]
+        else:
+            timetable_slots = [
+                [{"hour_label": f"H{i}", "lab": None, "class_name": None, "subject": None, "colspan": 1} for i in range(1, 9)]
+                for _ in days
+            ]
+
+        workload = 0
+        for subject_entry, split_hrs in rows_by_staff.get(st_id, []):
+            eff_str = (split_hrs or "").strip() or subject_entry.allotted_hours
+            hours = [h.strip() for h in eff_str.split(",") if h.strip()]
+            workload += len(hours)
+
+            row_index = day_to_row.get(subject_entry.day)
+            if row_index is None:
+                continue
+
+            adjusted_hours = []
+            if layout_type == "new":
+                if subject_entry.day == "F":
+                    for hour in hours:
+                        if hour == "4":
+                            adjusted_hours.append("5")
+                        elif hour == "5":
+                            adjusted_hours.append("6")
+                        else:
+                            adjusted_hours.append(hour)
+                else:
+                    adjusted_hours = list(hours)
+            else:
+                for hour in hours:
+                    if hour == "8":
+                        adjusted_hours.append("5")
+                    elif hour == "5":
+                        adjusted_hours.append("6")
+                    elif hour == "6":
+                        adjusted_hours.append("7")
+                    elif hour == "7":
+                        adjusted_hours.append("8")
+                    else:
+                        adjusted_hours.append(hour)
+
+            adjusted_hours = sorted(set(adjusted_hours), key=lambda x: int(x))
+            if not adjusted_hours:
+                continue
+
+            start_index = max(0, int(adjusted_hours[0]) - 1)
+            max_index = 6 if layout_type == "new" else 7
+            end_index = min(max_index, int(adjusted_hours[-1]) - 1)
+
+            for col_index in range(start_index, end_index + 1):
+                if col_index < len(timetable_slots[row_index]):
+                    if col_index == start_index:
+                        timetable_slots[row_index][col_index] = {
+                            "hour_label": timetable_slots[row_index][col_index]["hour_label"],
+                            "lab": subject_entry.LAB,
+                            "class_name": subject_entry.class_name,
+                            "subject": subject_entry.subject_name,
+                            "colspan": min(end_index, len(timetable_slots[row_index]) - 1) - start_index + 1,
+                        }
+                    else:
+                        timetable_slots[row_index][col_index] = None
+
+        staff_timetables[st.name] = {
+            "timetable_slots": timetable_slots,
+            "total_hour": workload,
+            "staff_id": st.id,
+        }
+
+    return render(
+        request,
+        "dummy_timetable.html",
+        {
+            "staff_timetables": staff_timetables,
+            "dummy_count": len(dummy_rows),
+            "layout_type": layout_type,
+            "current_view_sem": dp,
+        },
+    )
+
+
+@login_required(login_url="/")
 def split_allotment_settings_view(request):
     """GUI to toggle per-subject split-hour allotment for the active semester."""
     dp = get_current_period(request)

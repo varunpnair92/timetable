@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Dummy Timetable Import &amp; Preview</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 24px; background: #f8fafc; color: #1e293b; }
+        .top-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+        .btn { padding: 8px 14px; border-radius: 6px; border: none; font-weight: bold; cursor: pointer; text-decoration: none; display: inline-block; font-size: 14px; }
+        .btn-blue { background: #2563eb; color: #fff; }
+        .btn-green { background: #16a34a; color: #fff; }
+        .btn-red { background: #dc2626; color: #fff; }
+        .btn-gray { background: #475569; color: #fff; }
+        .card { background: #fff; padding: 18px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 22px; }
+        textarea { width: 100%; min-height: 150px; padding: 10px; font-family: monospace; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        .alert { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-weight: 600; }
+        .alert-success { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .alert-error { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+        .alert-warning { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .alert-info { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+        .staff-timetable { background: #fff; padding: 16px; border-radius: 8px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+        .staff-timetable h2 { margin: 0 0 10px 0; text-align: center; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th, td { border: 1px solid #000; padding: 8px; text-align: center; }
+        th { background: #a6a6a6; }
+        td.empty { background: #e5e7eb; }
+        td.filled { background: #ffffff; }
+    </style>
+</head>
+<body>
+
+<div class="top-bar">
+    <div>
+        <h1 style="margin:0;">Dummy Timetable Import &amp; Preview</h1>
+        <small style="color:#475569;">Semester: {{ current_view_sem }} | Dummy rows loaded: <strong>{{ dummy_count }}</strong></small>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a href="{% url 'timetable' %}" class="btn btn-gray">Classic Timetable View</a>
+        <a href="{% url 'dashboard' %}" class="btn btn-blue">Dashboard</a>
+    </div>
+</div>
+
+{% if messages %}
+    {% for message in messages %}
+        <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+    {% endfor %}
+{% endif %}
+
+<div class="card">
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="preview">
+        <label style="font-weight:bold; display:block; margin-bottom:6px;">
+            Paste TimetableEntry CSV (<code>tid,staffid,subjectid,user_id</code>) or upload a CSV file:
+        </label>
+        <textarea name="csv_text" placeholder="tid,staffid,subjectid,user_id&#10;933,5,803,1"></textarea>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; flex-wrap:wrap; gap:10px;">
+            <input type="file" name="csv_file" accept=".csv,text/csv">
+            <button type="submit" class="btn btn-blue">Preview Dummy Timetable</button>
+        </div>
+    </form>
+</div>
+
+{% if dummy_count > 0 %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#f0fdf4; border:1px solid #86efac;">
+    <div>
+        <strong>Dummy Preview Active ({{ dummy_count }} entries)</strong> — Not saved to database yet.
+    </div>
+    <div style="display:flex; gap:10px;">
+        <form method="post" style="margin:0;" onsubmit="return confirm('Apply these {{ dummy_count }} dummy entries to the database?');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="apply">
+            <button type="submit" class="btn btn-green">Apply Dummy to Database</button>
+        </form>
+        <form method="post" style="margin:0;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="clear">
+            <button type="submit" class="btn btn-red">Clear Dummy</button>
+        </form>
+    </div>
+</div>
+
+{% for staff_name, data in staff_timetables.items %}
+<div class="staff-timetable">
+    <h2>{{ staff_name }} ({{ data.total_hour }})</h2>
+    <table>
+        <thead>
+            <tr>
+                <th></th>
+                {% if layout_type == 'new' %}
+                    <th>H1</th><th>H2</th><th>H3</th><th>H4</th><th>H5</th><th>H6</th>
+                {% else %}
+                    <th>H1</th><th>H2</th><th>H3</th><th>H4</th><th>LB</th><th>H5</th><th>H6</th><th>H7</th>
+                {% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in data.timetable_slots %}
+            <tr>
+                <th>
+                    {% if forloop.counter == 1 %}Mon
+                    {% elif forloop.counter == 2 %}Tue
+                    {% elif forloop.counter == 3 %}Wed
+                    {% elif forloop.counter == 4 %}Thu
+                    {% elif forloop.counter == 5 %}Fri{% endif %}
+                </th>
+                {% for cell in row %}
+                    {% if cell %}
+                        <td colspan="{{ cell.colspan }}" class="{% if cell.subject %}filled{% else %}empty{% endif %}">
+                            {% if cell.subject %}
+                                <strong>{{ cell.subject }}</strong><br>
+                                <small>{{ cell.lab }} - {{ cell.class_name }}</small>
+                            {% endif %}
+                        </td>
+                    {% endif %}
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endfor %}
+{% endif %}
+
+</body>
+</html>
