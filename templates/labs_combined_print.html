@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Combined Full Lab Timetable (A3)</title>
+    <style>
+        @page { size: A3 landscape; margin: 8mm; }
+        body { font-family: Arial, sans-serif; margin: 16px; color: #111; }
+        .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .btn { padding: 8px 14px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; text-decoration: none; }
+        .header { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 12px; }
+        .header img { height: 64px; }
+        .notice { background: #fef3c7; border: 1px solid #f59e0b; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; }
+        @media print {
+            .no-print { display: none !important; }
+            body { margin: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div class="bar no-print">
+        <a href="{% url 'dashboard' %}" class="btn">Back to Dashboard</a>
+        <button onclick="window.print()" class="btn" style="background:#16a34a;">Save as A3 PDF</button>
+    </div>
+    <div class="notice no-print">
+        <strong>Note:</strong> LibreOffice is not installed on this server for direct server-side Excel-to-PDF conversion.
+        Install it with <code>sudo apt-get update && sudo apt-get install -y libreoffice</code> for one-click direct PDF download,
+        or use <strong>Save as A3 PDF</strong> above.
+    </div>
+    <div class="header">
+        <img src="/static/fisat_logo.png" alt="FISAT Logo">
+        <div style="text-align:center;">
+            <div style="font-size:20px; font-weight:bold;">FEDERAL INSTITUTE OF SCIENCE AND TECHNOLOGY (FISAT)</div>
+            <div style="font-size:13px;">Hormis Nagar, Mookkannoor P.O., Angamaly, Ernakulam - 683577</div>
+            <div style="font-size:15px; font-weight:bold; margin-top:4px;">COMBINED LAB TIMETABLE ({{ current_period }})</div>
+        </div>
+    </div>
+</body>
+</html>

@@ -1384,38 +1384,61 @@ def timetableexcel_combined(request):
 
 @login_required(login_url="/")
 def timetablepdf_combined(request):
-    """Export the combined full lab timetable as a single-page A3 PDF."""
+    """Export the combined full lab timetable as a single-page A3 PDF (with print-ready fallback)."""
+    import shutil
     import subprocess
     import tempfile
 
-    xlsx_bytes = _build_combined_labs_excel(request, paper_size=8)  # 8 = A3
-    with tempfile.TemporaryDirectory() as tmpdir:
-        xlsx_path = os.path.join(tmpdir, "labs_combined.xlsx")
-        pdf_path = os.path.join(tmpdir, "labs_combined.pdf")
-        with open(xlsx_path, "wb") as f:
-            f.write(xlsx_bytes)
+    lo_bin = shutil.which("libreoffice") or shutil.which("soffice")
+    if lo_bin:
+        xlsx_bytes = _build_combined_labs_excel(request, paper_size=8)  # 8 = A3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx_path = os.path.join(tmpdir, "labs_combined.xlsx")
+            pdf_path = os.path.join(tmpdir, "labs_combined.pdf")
+            with open(xlsx_path, "wb") as f:
+                f.write(xlsx_bytes)
 
-        subprocess.run(
-            [
-                "libreoffice",
-                "--headless",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                tmpdir,
-                xlsx_path,
-            ],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=60,
-        )
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
+            subprocess.run(
+                [
+                    lo_bin,
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    tmpdir,
+                    xlsx_path,
+                ],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60,
+            )
+            with open(pdf_path, "rb") as f:
+                pdf_bytes = f.read()
 
-    response = HttpResponse(pdf_bytes, content_type="application/pdf")
-    response["Content-Disposition"] = 'attachment; filename="labs_combined_a3.pdf"'
-    return response
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = 'attachment; filename="labs_combined_a3.pdf"'
+        return response
+
+    # Fallback when LibreOffice is not installed on the server:
+    # render an A3-sized print-ready page that opens Save-as-PDF.
+    dp = get_current_period(request)
+    try:
+        sem = Semester.objects.get(name=dp)
+        layout_type = sem.layout_type
+    except Semester.DoesNotExist:
+        layout_type = "classic"
+
+    hours = (
+        ["H1", "H2", "H3", "H4", "H5", "H6"]
+        if layout_type == "new"
+        else ["H1", "H2", "H3", "H4", "LB", "H5", "H6", "H7"]
+    )
+    return render(
+        request,
+        "labs_combined_print.html",
+        {"current_period": dp, "hours": hours},
+    )
 
 
 
