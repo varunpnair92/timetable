@@ -232,6 +232,7 @@
                 </select>
             </form>
             <button onclick="showDownloadModal()" style="background-color: #28a745; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: bold; cursor: pointer;">📥 Download Excel</button>
+            <button id="downloadAllImagesBtn" onclick="downloadAllStaffImages()" style="background-color: #6f42c1; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: bold; cursor: pointer;">🖼️ Download All Staff Images</button>
         </div>
     </div>
 
@@ -674,6 +675,63 @@ function triggerDownload() {
     var url = (dlType === 'combined') ? "{% url 'Lab Download Combined' %}" : "{% url 'Lab Download' %}";
     window.location.href = url + "?heading=" + heading + "&orientation=" + orientation;
     document.getElementById('downloadModal').style.display = 'none';
+}
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+async function downloadAllStaffImages() {
+    if (typeof html2canvas === 'undefined' || typeof JSZip === 'undefined') {
+        alert('Image export libraries are still loading. Please try again in a moment.');
+        return;
+    }
+
+    const cards = Array.from(document.querySelectorAll('.staff-timetable'));
+    if (!cards.length) {
+        alert('No staff timetables found.');
+        return;
+    }
+
+    const btn = document.getElementById('downloadAllImagesBtn');
+    const origText = btn.textContent;
+    btn.disabled = true;
+
+    try {
+        const zip = new JSZip();
+        for (let i = 0; i < cards.length; i++) {
+            const card = cards[i];
+            const heading = card.querySelector('h2');
+            const rawName = heading ? heading.textContent.trim() : `staff_${i + 1}`;
+            const safeName = rawName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+            btn.textContent = `Rendering ${i + 1}/${cards.length}...`;
+
+            const canvas = await html2canvas(card, {
+                backgroundColor: '#ffffff',
+                scale: 2,
+                useCORS: true
+            });
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            zip.file(`${safeName || 'staff_' + (i + 1)}.png`, blob);
+        }
+
+        btn.textContent = 'Creating ZIP...';
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(zipBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'staff_timetables_{{ current_view_sem|default:"all" }}.zip';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    } catch (err) {
+        console.error('Error generating staff images:', err);
+        alert('Failed to generate staff images.');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+    }
 }
 </script>
 
