@@ -1925,20 +1925,23 @@ def quick_allocate(request, subject_id, staff_id):
 
 @login_required(login_url="/")
 def dummy_timetable_view(request):
-    """Import TimetableEntry CSV into session as a dummy preview, and apply to DB on confirmation."""
+    """Import TimetableEntry CSV into DB as a persistent dummy preview, and apply to TimetableEntry on confirmation."""
+    from .models import DummyTimetableEntry
     dp = get_current_period(request)
 
     if request.method == "POST":
         action = request.POST.get("action", "preview")
 
         if action == "clear":
-            request.session.pop("dummy_allotments", None)
+            DummyTimetableEntry.objects.filter(period=dp).delete()
             messages.info(request, "Dummy allotment cleared.")
             return redirect("dummy_timetable")
 
         if action == "apply":
-            dummy_rows = request.session.get("dummy_allotments", [])
-            if not dummy_rows:
+            dummy_qs = list(
+                DummyTimetableEntry.objects.filter(period=dp).select_related("staff", "subject")
+            )
+            if not dummy_qs:
                 messages.error(request, "No dummy allotments to apply.")
                 return redirect("dummy_timetable")
 
@@ -1946,33 +1949,22 @@ def dummy_timetable_view(request):
             skipped_count = 0
             errors = []
 
-            for row in dummy_rows:
-                staff_id = row.get("staff_id")
-                subject_id = row.get("subject_id")
-                try:
-                    staff = Staff.objects.get(id=staff_id)
-                    subject = SubjectEntry.objects.get(id=subject_id)
-                except (Staff.DoesNotExist, SubjectEntry.DoesNotExist, TypeError, ValueError):
-                    errors.append(f"Invalid staff ({staff_id}) or subject ({subject_id}).")
-                    continue
-
-                if TimetableEntry.objects.filter(staff=staff, subject=subject).exists():
+            for d in dummy_qs:
+                if TimetableEntry.objects.filter(staff=d.staff, subject=d.subject).exists():
                     skipped_count += 1
                     continue
-
                 try:
                     TimetableEntry.objects.create(
-                        staff=staff,
-                        subject=subject,
-                        allotted_hours=row.get("allotted_hours", ""),
-                        user_id=row.get("user_id") or request.user.id,
+                        staff=d.staff,
+                        subject=d.subject,
+                        allotted_hours=d.allotted_hours,
+                        user_id=d.user_id or request.user.id,
                     )
                     created_count += 1
                 except ValidationError as exc:
                     msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
-                    errors.append(f"{staff.name} - {subject.subject_name} ({subject.class_name}): {msg}")
+                    errors.append(f"{d.staff.name} - {d.subject.subject_name} ({d.subject.class_name}): {msg}")
 
-            request.session.pop("dummy_allotments", None)
             messages.success(
                 request,
                 f"Applied dummy allotments to database: {created_count} created, {skipped_count} already existed.",
@@ -2011,12 +2003,32 @@ def dummy_timetable_view(request):
             messages.error(request, "No valid rows found. Expected columns: staffid, subjectid.")
             return redirect("dummy_timetable")
 
-        request.session["dummy_allotments"] = parsed
-        messages.success(request, f"Loaded {len(parsed)} dummy allotment rows for preview.")
+        valid_staff_ids = set(Staff.objects.values_list("id", flat=True))
+        valid_subject_ids = set(SubjectEntry.objects.values_list("id", flat=True))
+        to_create = [
+            DummyTimetableEntry(
+                staff_id=r["staff_id"],
+                subject_id=r["subject_id"],
+                user_id=r["user_id"],
+                allotted_hours=r["allotted_hours"],
+                period=dp,
+            )
+            for r in parsed
+            if r["staff_id"] in valid_staff_ids and r["subject_id"] in valid_subject_ids
+        ]
+        DummyTimetableEntry.objects.filter(period=dp).delete()
+        DummyTimetableEntry.objects.bulk_create(to_create)
+        messages.success(request, f"Saved {len(to_create)} dummy allotment rows for {dp}.")
         return redirect("dummy_timetable")
 
-    # GET: render dummy timetable preview
-    dummy_rows = request.session.get("dummy_allotments", [])
+    # GET: render dummy timetable preview from DB
+    dummy_qs = list(
+        DummyTimetableEntry.objects.filter(period=dp).select_related("staff", "subject")
+    )
+    dummy_rows = [
+        {"staff_id": d.staff_id, "subject_id": d.subject_id, "allotted_hours": d.allotted_hours}
+        for d in dummy_qs
+    ]
     try:
         sem = Semester.objects.get(name=dp)
         layout_type = sem.layout_type

@@ -158,6 +158,17 @@ class TimetableEntry(models.Model):
         self.full_clean()  # Ensure model passes validation before saving
         super().save(*args, **kwargs)
         
+class DummyTimetableEntry(models.Model):
+    staff = models.ForeignKey(Staff, on_delete=models.CASCADE)
+    subject = models.ForeignKey(SubjectEntry, on_delete=models.CASCADE)
+    allotted_hours = models.CharField(max_length=20, blank=True, default="")
+    period = models.CharField(max_length=20, default="2025-dec")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True)
+
+    class Meta:
+        db_table = "dummytimetableentry"
+
+
 class SubjectFacultyMap(models.Model):
     subject = models.ForeignKey(SubjectEntry, on_delete=models.CASCADE)
     faculty_names = models.TextField()
