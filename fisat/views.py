@@ -221,10 +221,16 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     day = subject.day
 
     required = SUBJECT_RULES.get(subj, 1)  # how many staff required for this subject row
+    if required <= 0:
+        return []
     selected = []
 
     def pick(staff):
         return can_assign(staff_stats, staff_avail, staff, day, pmin, pmax, subj, cls)
+
+    def _pref_rank_key(staff):
+        # Balance workload while respecting seniority order
+        return (staff_stats[staff.id]["hours"], staff_list.index(staff))
 
     # 0️⃣ SAME BATCH FIRST – keep same staff for same (subj, class)
     for s in staff_list:
@@ -240,44 +246,37 @@ def select_staff(subject, staff_list, staff_avail, staff_stats):
     if len(selected) == required:
         return selected
 
-    # 1️⃣ FIRST PREFERENCE (seniority respected)
-    for s in staff_list:
-        if len(selected) >= required:
-            break
-        if s in selected:
-            continue
-        prefs = STAFF_PREF.get(s.name, ["", ""])
-        if prefs and prefs[0].upper() == subj and pick(s):
-            selected.append(s)
-
-    if len(selected) == required:
-        return selected
-
-    # 2️⃣ SECOND PREFERENCE
-    for s in staff_list:
-        if len(selected) >= required:
-            break
-        if s in selected:
-            continue
-        prefs = STAFF_PREF.get(s.name, ["", ""])
-        if len(prefs) > 1 and prefs[1].upper() == subj and pick(s):
-            selected.append(s)
-
-    if len(selected) == required:
-        return selected
-
-    # 3️⃣ COMMON SUBJECTS (C, IT, COA) – only staff present in STAFF_PREF
-    if subj in COMMON_SUBJECTS:
-        for s in staff_list:
+    # 1️⃣ PREFERENCES (1st, 2nd, 3rd...) – balance workload within each preference tier
+    max_prefs = max((len(v) for v in STAFF_PREF.values()), default=0)
+    for pref_idx in range(max_prefs):
+        candidates = [
+            s for s in staff_list
+            if s not in selected
+            and len(STAFF_PREF.get(s.name, [])) > pref_idx
+            and (STAFF_PREF[s.name][pref_idx] or "").strip().upper() == subj
+            and pick(s)
+        ]
+        candidates.sort(key=_pref_rank_key)
+        for s in candidates:
             if len(selected) >= required:
                 break
-            if s in selected:
-                continue
-            prefs = STAFF_PREF.get(s.name, [])
-            if not any(p.strip() for p in prefs if p):
-                continue
-            if pick(s):
-                selected.append(s)
+            selected.append(s)
+        if len(selected) == required:
+            return selected
+
+    # 2️⃣ COMMON SUBJECTS (C, IT, etc.) – only staff present in STAFF_PREF, balanced by workload
+    if subj in COMMON_SUBJECTS:
+        candidates = [
+            s for s in staff_list
+            if s not in selected
+            and any((p or "").strip() for p in STAFF_PREF.get(s.name, []))
+            and pick(s)
+        ]
+        candidates.sort(key=_pref_rank_key)
+        for s in candidates:
+            if len(selected) >= required:
+                break
+            selected.append(s)
 
     return selected
 
@@ -2436,8 +2435,11 @@ def timetable2(request):
     SAME_BATCH_PREF = RULES["SAME_BATCH_PREF"]
     COMMON_SUBJECTS = set(RULES["COMMON_SUBJECTS"])
 
-    # 1️⃣ ORDER STAFF BY SENIORITY
-    staff_all = list(Staff.objects.all())
+    # 1️⃣ ORDER STAFF BY SENIORITY (only staff present in STAFF_PREF)
+    staff_all = [
+        s for s in Staff.objects.all()
+        if any((p or "").strip() for p in STAFF_PREF.get(s.name, []))
+    ]
     staff_list = sorted(
         staff_all,
         key=lambda s: SENIORITY_ORDER.index(s.name.strip())
@@ -2445,8 +2447,11 @@ def timetable2(request):
         else 999,
     )
 
-    # 2️⃣ LOAD SUBJECTS FOR THIS PERIOD
-    subjects = list(SubjectEntry.objects.filter(period=dp))
+    # 2️⃣ LOAD SUBJECTS FOR THIS PERIOD (exclude MCA / iMCA)
+    subjects = [
+        sub for sub in SubjectEntry.objects.filter(period=dp)
+        if "MCA" not in (sub.class_name or "").upper()
+    ]
 
     def subj_sort_key(sub):
         sname = sub.subject_name.upper()
