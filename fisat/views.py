@@ -2018,7 +2018,14 @@ def dummy_timetable_view(request):
         ]
         DummyTimetableEntry.objects.filter(period=dp).delete()
         DummyTimetableEntry.objects.bulk_create(to_create)
-        messages.success(request, f"Saved {len(to_create)} dummy allotment rows for {dp}.")
+        skipped = len(parsed) - len(to_create)
+        if to_create:
+            messages.success(request, f"Saved {len(to_create)} dummy allotment rows for {dp}.")
+        if skipped:
+            messages.warning(
+                request,
+                f"Skipped {skipped} row(s) because staffid or subjectid was not found in the current database.",
+            )
         return redirect("dummy_timetable")
 
     # GET: render dummy timetable preview from DB
