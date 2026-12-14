@@ -1,5 +1,5 @@
 from django.urls import path,include
-from .views import allocate_staff, timetable,allotted,delete_allotment,allot_subject_entry,timetableexcel,export_lab_allotments_csv,delete_subject_entry_view,show_google_login_page,google_auth_callback,quick_allocate,quick_allocate_bulk,split_allotment_settings_view,quick_delete_staff,get_free_staff,drag_action,transfer_to_staff,undo_last_action, manage_batches, subject_entry_view, get_batch_subjects, get_batch_allotments, palette_allocate, switch_semester, delete_subject_entry_ajax, auto_lab_allotment_view, api_run_auto_lab_allotment, api_clear_all_allotments
+from .views import allocate_staff, timetable,allotted,delete_allotment,allot_subject_entry,timetableexcel,export_lab_allotments_csv,timetablepdf_combined,delete_subject_entry_view,show_google_login_page,google_auth_callback,quick_allocate,quick_allocate_bulk,split_allotment_settings_view,quick_delete_staff,get_free_staff,drag_action,transfer_to_staff,undo_last_action, manage_batches, subject_entry_view, get_batch_subjects, get_batch_allotments, palette_allocate, switch_semester, delete_subject_entry_ajax, auto_lab_allotment_view, api_run_auto_lab_allotment, api_clear_all_allotments
 from django.contrib.auth import views as auth_views
 from .views import logout_view,dashboard_view,get_allotments_by_staff,timetableexcel_combined,download_subject_entries_csv,timetable2, download_timetable_csv,edit_staff_config,apply_ai_allocation,subject_faculty_mapping,staff_subject_count,get_subject_load,get_staff_day_load,download_staff_allotment_csv,subject_wise_allocation,export_final_workload
 from .views import upload_document_view, create_document_view, delete_document_view, create_category_view, generate_lab_report_view, bulk_delete_documents_view, download_lab_report_excel
@@ -21,6 +21,7 @@ urlpatterns = [
     path('subject/', allot_subject_entry, name='allot_subject_entry'),
     path('labd/',  timetableexcel, name='Lab Download'),
     path('labdfull/',  timetableexcel_combined, name='Lab Download Combined'),
+    path('labdfull-pdf/', timetablepdf_combined, name='Lab Download Combined PDF'),
     path('labd2/',  export_lab_allotments_csv, name='Lab Download 2'),
     path("download_staff_allotment/", download_staff_allotment_csv, name="download_staff_allotment"),
     path("download_subject_entries/", download_subject_entries_csv, name="download_subject_entries"),

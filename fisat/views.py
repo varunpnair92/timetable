@@ -1155,7 +1155,7 @@ def timetableexcel(request):
 
 
 @login_required(login_url="/")
-def timetableexcel_combined(request):
+def _build_combined_labs_excel(request, paper_size=9):
     dp = get_current_period(request)
     heading_style = request.GET.get("heading", "new")
     orientation = request.GET.get("orientation", "landscape")
@@ -1174,7 +1174,7 @@ def timetableexcel_combined(request):
     output = io.BytesIO()
     workbook = xlsxwriter.Workbook(output)
     ws = workbook.add_worksheet("Combined Labs")
-    ws.set_paper(9)
+    ws.set_paper(paper_size)
     if orientation == "portrait":
         ws.set_portrait()
     else:
@@ -1369,11 +1369,52 @@ def timetableexcel_combined(request):
         start_row += 12
 
     workbook.close()
+    return output.getvalue()
+
+
+def timetableexcel_combined(request):
+    xlsx_bytes = _build_combined_labs_excel(request, paper_size=9)
     response = HttpResponse(
-        output.getvalue(),
-        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        xlsx_bytes,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response["Content-Disposition"] = 'attachment; filename="labs_combined.xlsx"'
+    return response
+
+
+@login_required(login_url="/")
+def timetablepdf_combined(request):
+    """Export the combined full lab timetable as a single-page A3 PDF."""
+    import subprocess
+    import tempfile
+
+    xlsx_bytes = _build_combined_labs_excel(request, paper_size=8)  # 8 = A3
+    with tempfile.TemporaryDirectory() as tmpdir:
+        xlsx_path = os.path.join(tmpdir, "labs_combined.xlsx")
+        pdf_path = os.path.join(tmpdir, "labs_combined.pdf")
+        with open(xlsx_path, "wb") as f:
+            f.write(xlsx_bytes)
+
+        subprocess.run(
+            [
+                "libreoffice",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                tmpdir,
+                xlsx_path,
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+        with open(pdf_path, "rb") as f:
+            pdf_bytes = f.read()
+
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = 'attachment; filename="labs_combined_a3.pdf"'
     return response
 
 
