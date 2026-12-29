@@ -416,7 +416,8 @@ function hidePopup() {
                             </td>
                         {% elif cell is not None %}
                             <td class="empty-cell"
-                                ondrop="dropEmpty(event, '{{ data.staff_id }}')" 
+                                data-available="{{ cell.available_subjects|default:'' }}"
+                                ondrop="dropEmpty(event, '{{ data.staff_id }}')"
                                 ondragover="allowDrop(event)"></td>
                         {% endif %}
                     {% endfor %}
@@ -438,7 +439,8 @@ function hidePopup() {
                             </td>
                         {% elif cell is not None %}
                             <td class="empty-cell"
-                                ondrop="dropEmpty(event, '{{ data.staff_id }}')" 
+                                data-available="{{ cell.available_subjects|default:'' }}"
+                                ondrop="dropEmpty(event, '{{ data.staff_id }}')"
                                 ondragover="allowDrop(event)"></td>
                         {% endif %}
                     {% endfor %}
@@ -460,7 +462,8 @@ function hidePopup() {
                             </td>
                         {% elif cell is not None %}
                             <td class="empty-cell"
-                                ondrop="dropEmpty(event, '{{ data.staff_id }}')" 
+                                data-available="{{ cell.available_subjects|default:'' }}"
+                                ondrop="dropEmpty(event, '{{ data.staff_id }}')"
                                 ondragover="allowDrop(event)"></td>
                         {% endif %}
                     {% endfor %}
@@ -482,7 +485,8 @@ function hidePopup() {
                             </td>
                         {% elif cell is not None %}
                             <td class="empty-cell"
-                                ondrop="dropEmpty(event, '{{ data.staff_id }}')" 
+                                data-available="{{ cell.available_subjects|default:'' }}"
+                                ondrop="dropEmpty(event, '{{ data.staff_id }}')"
                                 ondragover="allowDrop(event)"></td>
                         {% endif %}
                     {% endfor %}
@@ -506,7 +510,8 @@ function hidePopup() {
                             </td>
                         {% elif cell is not None %}
                             <td class="empty-cell"
-                                ondrop="dropEmpty(event, '{{ data.staff_id }}')" 
+                                data-available="{{ cell.available_subjects|default:'' }}"
+                                ondrop="dropEmpty(event, '{{ data.staff_id }}')"
                                 ondragover="allowDrop(event)"></td>
                         {% endif %}
                     {% endfor %}
@@ -735,6 +740,31 @@ async function downloadAllStaffImages() {
 }
 </script>
 
+<div id="emptyCellTooltip" style="display:none; position:fixed; background:rgba(30,41,59,0.95); color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; pointer-events:none; z-index:10001; max-width:340px; line-height:1.4; box-shadow:0 4px 12px rgba(0,0,0,0.25);"></div>
+<script>
+(function () {
+    const tip = document.getElementById('emptyCellTooltip');
+    document.querySelectorAll('.empty-cell').forEach(cell => {
+        cell.addEventListener('mouseenter', () => {
+            const raw = (cell.dataset.available || '').trim();
+            if (!raw) {
+                tip.innerHTML = '<em>No scheduled subjects for this slot</em>';
+            } else {
+                const items = raw.split(' | ').map(s => `• ${s}`).join('<br>');
+                tip.innerHTML = `<strong>Can allot here:</strong><br>${items}`;
+            }
+            tip.style.display = 'block';
+        });
+        cell.addEventListener('mousemove', e => {
+            tip.style.left = (e.clientX + 16) + 'px';
+            tip.style.top = (e.clientY + 16) + 'px';
+        });
+        cell.addEventListener('mouseleave', () => {
+            tip.style.display = 'none';
+        });
+    });
+})();
+</script>
 </body>
 </html>
 

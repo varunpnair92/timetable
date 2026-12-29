@@ -436,6 +436,59 @@ def timetable(request):
             "staff_id": staff.id,
         }
 
+    # Precompute available subjects for each empty cell in each staff's timetable
+    period_subjects = list(SubjectEntry.objects.filter(period=dp).order_by("class_name", "subject_name"))
+    day_index_to_code = {0: "M", 1: "T", 2: "W", 3: "Th", 4: "F"}
+
+    def _to_adjusted_cols(sub_obj):
+        hrs = [h.strip() for h in (sub_obj.allotted_hours or "").split(",") if h.strip()]
+        adj = []
+        if layout_type == "new":
+            if sub_obj.day == "F":
+                for h in hrs:
+                    adj.append("5" if h == "4" else ("6" if h == "5" else h))
+            else:
+                adj = hrs
+        else:
+            for h in hrs:
+                if h == "8":
+                    adj.append("5")
+                elif h == "5":
+                    adj.append("6")
+                elif h == "6":
+                    adj.append("7")
+                elif h == "7":
+                    adj.append("8")
+                else:
+                    adj.append(h)
+        return sorted(set(int(x) - 1 for x in adj if x.isdigit()))
+
+    subjects_by_day_cols = {}
+    for sub_obj in period_subjects:
+        cols = _to_adjusted_cols(sub_obj)
+        if cols:
+            subjects_by_day_cols.setdefault(sub_obj.day, []).append((sub_obj, set(cols)))
+
+    for staff_name, tdata in staff_timetables.items():
+        slots_grid = tdata["timetable_slots"]
+        for r_idx, row_cells in enumerate(slots_grid):
+            d_code = day_index_to_code.get(r_idx)
+            if not d_code:
+                continue
+            free_cols = {c_idx for c_idx, c in enumerate(row_cells) if c is not None and not c.get("subject")}
+            for c_idx, cell in enumerate(row_cells):
+                if cell is None or cell.get("subject"):
+                    continue
+                avail_list = []
+                for sub_obj, sub_cols in subjects_by_day_cols.get(d_code, []):
+                    if c_idx not in sub_cols:
+                        continue
+                    if sub_obj.allow_split_allotment or sub_cols.issubset(free_cols):
+                        avail_list.append(
+                            f"{sub_obj.class_name} - {sub_obj.subject_name} ({sub_obj.LAB}) [{sub_obj.allotted_hours}]"
+                        )
+                cell["available_subjects"] = " | ".join(avail_list)
+
     has_undo = bool(request.session.get('undo_data'))
 
     # Build Palette Subjects
