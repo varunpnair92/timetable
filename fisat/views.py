@@ -480,14 +480,16 @@ def timetable(request):
                 if cell is None or cell.get("subject"):
                     continue
                 avail_list = []
+                avail_options = []
                 for sub_obj, sub_cols in subjects_by_day_cols.get(d_code, []):
                     if c_idx not in sub_cols:
                         continue
                     if sub_obj.allow_split_allotment or sub_cols.issubset(free_cols):
-                        avail_list.append(
-                            f"{sub_obj.class_name} - {sub_obj.subject_name} ({sub_obj.LAB}) [{sub_obj.allotted_hours}]"
-                        )
+                        label = f"{sub_obj.class_name} - {sub_obj.subject_name} ({sub_obj.LAB}) [{sub_obj.allotted_hours}]"
+                        avail_list.append(label)
+                        avail_options.append({"id": sub_obj.id, "label": label})
                 cell["available_subjects"] = " | ".join(avail_list)
+                cell["available_options_json"] = json.dumps(avail_options)
 
     has_undo = bool(request.session.get('undo_data'))
 
