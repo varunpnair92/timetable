@@ -325,14 +325,29 @@ def get_day_labels(day, layout_type):
 
 @login_required(login_url="/")
 def timetable(request):
-    dp = get_current_period(request)
-    try:
-        sem = Semester.objects.get(name=dp)
-        layout_type = sem.layout_type
-    except Semester.DoesNotExist:
-        layout_type = 'classic'
+    from collections import defaultdict
 
-    staff_members = Staff.objects.all()
+    dp = get_current_period(request)
+    semesters = list(Semester.objects.all().order_by('name'))
+    layout_type = next(
+        (s.layout_type for s in semesters if s.name == dp),
+        'classic',
+    )
+
+    staff_members = list(Staff.objects.all())
+    period_entries = list(
+        TimetableEntry.objects.filter(subject__period=dp).select_related('staff', 'subject')
+    )
+    entries_by_staff = defaultdict(list)
+    allotment_map = defaultdict(list)
+    for entry in period_entries:
+        entries_by_staff[entry.staff_id].append(entry)
+        allotment_map[entry.subject_id].append({
+            'entry_id': entry.id,
+            'staff_id': entry.staff.id,
+            'name': entry.staff.name,
+        })
+
     staff_timetables = {}
 
     for staff in staff_members:
@@ -350,11 +365,8 @@ def timetable(request):
                 })
             timetable_slots.append(row_slots)
 
-        # get staff timetable entries for this period
-        timetable_entries = TimetableEntry.objects.filter(
-            staff=staff,
-            subject__period=dp
-        )
+        # get staff timetable entries for this period (prefetched above)
+        timetable_entries = entries_by_staff.get(staff.id, ())
 
         workload = 0
 
@@ -463,19 +475,6 @@ def timetable(request):
                     adj.append(h)
         return sorted(set(int(x) - 1 for x in adj if x.isdigit()))
 
-    # Retrieve all TimetableEntries for this period to avoid N+1 queries
-    from collections import defaultdict
-    allotment_map = defaultdict(list)
-    entries = TimetableEntry.objects.filter(
-        subject__period=dp
-    ).select_related('staff')
-    for entry in entries:
-        allotment_map[entry.subject_id].append({
-            'entry_id': entry.id,
-            'staff_id': entry.staff.id,
-            'name': entry.staff.name
-        })
-
     subjects_by_day_cols = {}
     for sub_obj in period_subjects:
         if not sub_obj.allow_split_allotment and len(allotment_map.get(sub_obj.id, ())) >= 2:
@@ -508,11 +507,9 @@ def timetable(request):
 
     has_undo = bool(request.session.get('undo_data'))
 
-    # Build Palette Subjects
-    all_subjects = SubjectEntry.objects.filter(period=dp)
-
+    # Build Palette Subjects (reuse period_subjects fetched above)
     palette_subjects = {}
-    for sub in all_subjects:
+    for sub in period_subjects:
         if sub.class_name not in palette_subjects:
             palette_subjects[sub.class_name] = []
         
@@ -528,7 +525,6 @@ def timetable(request):
             'allotted_staff': allotment_map[sub.id],
         })
 
-    semesters = Semester.objects.all().order_by('name')
     return render(request, "timetable.html", {
         "staff_timetables": staff_timetables, 
         "has_undo": has_undo,
