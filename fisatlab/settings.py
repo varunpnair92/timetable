@@ -16,6 +16,31 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_env_file(env_path):
+    """Load KEY=VALUE pairs from a local .env file without overriding real env vars."""
+    if not env_path.is_file():
+        return
+    with open(env_path, encoding='utf-8') as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            if line.startswith('export '):
+                line = line[len('export '):].strip()
+            key, value = line.split('=', 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+            if key:
+                os.environ.setdefault(key, value)
+
+
+_load_env_file(BASE_DIR / '.env.local')
+_load_env_file(BASE_DIR / '.env')
+
 DP = "2025-dec"
 
 # Quick-start development settings - unsuitable for production
