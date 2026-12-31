@@ -145,42 +145,42 @@ if DATABASE_URL:
         }
     }
 else:
-    # Previous database configuration (kept commented out)
-    # _db_schema = os.environ.get('DB_SCHEMA', 'timetableweb')
-    # DATABASES = {
-    #     'default': {
-    #         'ENGINE': 'django.db.backends.postgresql',
-    #         'OPTIONS': {
-    #             'options': f'-c search_path={_db_schema}'
-    #         } if _db_schema else {},
-    #         'NAME': os.environ.get('DB_NAME', 'pscdb'),  # Your database name
-    #         'USER': os.environ.get('DB_USER', 'psc'),  # Your database user
-    #         'PASSWORD': os.environ.get('DB_PASSWORD', 'psc'),  # Your database password
-    #         'HOST': os.environ.get('DB_HOST', '13.61.176.252'),  # Set to empty string for localhost
-    #         'PORT': os.environ.get('DB_PORT', ''),  # Set to empty string for default
-    #         'CONN_MAX_AGE': 60,
-    #     }
-    # }
-
-    # Supabase PostgreSQL configuration
-    # Set DB_PASSWORD (or full DATABASE_URL) in Vercel / local environment variables.
-    # Password is intentionally NOT hardcoded because this repository is public.
-    _db_options = {'sslmode': 'require'}
-    _db_schema = os.environ.get('DB_SCHEMA')
-    if _db_schema:
-        _db_options['options'] = f'-c search_path={_db_schema}'
+    # Old database configuration (active fallback)
+    _db_schema = os.environ.get('DB_SCHEMA', 'timetableweb')
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'OPTIONS': _db_options,
-            'NAME': os.environ.get('DB_NAME', 'postgres'),
-            'USER': os.environ.get('DB_USER', 'postgres'),
-            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
-            'HOST': os.environ.get('DB_HOST', 'db.pttbftkkdxfmjyngfxmy.supabase.co'),
-            'PORT': os.environ.get('DB_PORT', '5432'),
-            'CONN_MAX_AGE': 0,
+            'OPTIONS': {
+                'options': f'-c search_path={_db_schema}'
+            } if _db_schema else {},
+            'NAME': os.environ.get('DB_NAME', 'pscdb'),  # Your database name
+            'USER': os.environ.get('DB_USER', 'psc'),  # Your database user
+            'PASSWORD': os.environ.get('DB_PASSWORD', 'psc'),  # Your database password
+            'HOST': os.environ.get('DB_HOST', '13.61.176.252'),  # Set to empty string for localhost
+            'PORT': os.environ.get('DB_PORT', ''),  # Set to empty string for default
+            'CONN_MAX_AGE': 60,
         }
     }
+
+    # Supabase PostgreSQL configuration (kept commented out)
+    # Set DB_PASSWORD (or full DATABASE_URL) in Vercel / local environment variables.
+    # Password is intentionally NOT hardcoded because this repository is public.
+    # _db_options = {'sslmode': 'require'}
+    # _db_schema = os.environ.get('DB_SCHEMA')
+    # if _db_schema:
+    #     _db_options['options'] = f'-c search_path={_db_schema}'
+    # DATABASES = {
+    #     'default': {
+    #         'ENGINE': 'django.db.backends.postgresql',
+    #         'OPTIONS': _db_options,
+    #         'NAME': os.environ.get('DB_NAME', 'postgres'),
+    #         'USER': os.environ.get('DB_USER', 'postgres'),
+    #         'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+    #         'HOST': os.environ.get('DB_HOST', 'db.pttbftkkdxfmjyngfxmy.supabase.co'),
+    #         'PORT': os.environ.get('DB_PORT', '5432'),
+    #         'CONN_MAX_AGE': 0,
+    #     }
+    # }
 
 
 STATICFILES_DIRS = [
