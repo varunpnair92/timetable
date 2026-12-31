@@ -12,7 +12,7 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 
 import os
 from pathlib import Path
-import dj_database_url
+from urllib.parse import parse_qs, unquote, urlparse
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -113,14 +113,37 @@ WSGI_APPLICATION = 'fisatlab.wsgi.application'
 
 DATABASE_URL = os.environ.get('DATABASE_URL') or os.environ.get('POSTGRES_URL')
 if DATABASE_URL:
-    _db_config = dj_database_url.parse(DATABASE_URL, conn_max_age=0)
+    _parsed_db = urlparse(DATABASE_URL)
+    _qs = parse_qs(_parsed_db.query)
+    _options = {}
+    for _param in (
+        'sslmode',
+        'options',
+        'connect_timeout',
+        'sslrootcert',
+        'sslcert',
+        'sslkey',
+        'channel_binding',
+    ):
+        if _param in _qs and _qs[_param]:
+            _options[_param] = _qs[_param][0]
     _db_schema = os.environ.get('DB_SCHEMA')
     if _db_schema:
-        _options = _db_config.setdefault('OPTIONS', {})
         _existing_opts = _options.get('options', '')
         if 'search_path' not in _existing_opts:
             _options['options'] = f'{_existing_opts} -c search_path={_db_schema}'.strip()
-    DATABASES = {'default': _db_config}
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': unquote(_parsed_db.path.lstrip('/')),
+            'USER': unquote(_parsed_db.username or ''),
+            'PASSWORD': unquote(_parsed_db.password or ''),
+            'HOST': _parsed_db.hostname or '',
+            'PORT': str(_parsed_db.port or ''),
+            'OPTIONS': _options,
+            'CONN_MAX_AGE': 0,
+        }
+    }
 else:
     # Previous database configuration (kept commented out)
     # _db_schema = os.environ.get('DB_SCHEMA', 'timetableweb')
