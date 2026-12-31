@@ -463,8 +463,23 @@ def timetable(request):
                     adj.append(h)
         return sorted(set(int(x) - 1 for x in adj if x.isdigit()))
 
+    # Retrieve all TimetableEntries for this period to avoid N+1 queries
+    from collections import defaultdict
+    allotment_map = defaultdict(list)
+    entries = TimetableEntry.objects.filter(
+        subject__period=dp
+    ).select_related('staff')
+    for entry in entries:
+        allotment_map[entry.subject_id].append({
+            'entry_id': entry.id,
+            'staff_id': entry.staff.id,
+            'name': entry.staff.name
+        })
+
     subjects_by_day_cols = {}
     for sub_obj in period_subjects:
+        if not sub_obj.allow_split_allotment and len(allotment_map.get(sub_obj.id, ())) >= 2:
+            continue
         cols = _to_adjusted_cols(sub_obj)
         if cols:
             subjects_by_day_cols.setdefault(sub_obj.day, []).append((sub_obj, set(cols)))
@@ -495,19 +510,6 @@ def timetable(request):
 
     # Build Palette Subjects
     all_subjects = SubjectEntry.objects.filter(period=dp)
-    
-    # Retrieve all TimetableEntries for these subjects & user to avoid N+1 queries
-    from collections import defaultdict
-    allotment_map = defaultdict(list)
-    entries = TimetableEntry.objects.filter(
-        subject__period=dp
-    ).select_related('staff')
-    for entry in entries:
-        allotment_map[entry.subject_id].append({
-            'entry_id': entry.id,
-            'staff_id': entry.staff.id,
-            'name': entry.staff.name
-        })
 
     palette_subjects = {}
     for sub in all_subjects:
@@ -3014,7 +3016,13 @@ def palette_allocate(request, subject_id, staff_id):
     # Check if this exact SubjectEntry is already allotted to this staff
     exists = TimetableEntry.objects.filter(staff=staff, subject=subject).exists()
     if not exists:
-        TimetableEntry.objects.create(staff=staff, subject=subject, user=request.user)
+        try:
+            TimetableEntry.objects.create(staff=staff, subject=subject, user=request.user)
+        except ValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, f"Cannot allocate {staff.name} to {subject.subject_name}: {msg}")
+        except IntegrityError:
+            messages.error(request, f"{staff.name} is already assigned to {subject.subject_name}.")
     
     return redirect("timetable")
 
