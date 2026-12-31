@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 
 import os
 from pathlib import Path
+import dj_database_url
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -21,12 +22,45 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-1=z-1e3gg$6p^4e3e&*0hgd+cp^7#j!dy#s9m%kq!xkl!+6^a1'
+SECRET_KEY = os.environ.get(
+    'SECRET_KEY',
+    'django-insecure-1=z-1e3gg$6p^4e3e&*0hgd+cp^7#j!dy#s9m%kq!xkl!+6^a1',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get(
+    'DEBUG',
+    'False' if os.environ.get('VERCEL') else 'True',
+).lower() in ('true', '1', 'yes')
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['.vercel.app', 'localhost', '127.0.0.1']
+for _env_host in (
+    os.environ.get('VERCEL_URL'),
+    os.environ.get('VERCEL_PROJECT_PRODUCTION_URL'),
+):
+    if _env_host and _env_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_env_host)
+if os.environ.get('ALLOWED_HOSTS'):
+    ALLOWED_HOSTS.extend(
+        host.strip() for host in os.environ['ALLOWED_HOSTS'].split(',') if host.strip()
+    )
+
+CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']
+for _env_host in (
+    os.environ.get('VERCEL_URL'),
+    os.environ.get('VERCEL_PROJECT_PRODUCTION_URL'),
+):
+    if _env_host:
+        origin = f'https://{_env_host}'
+        if origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(origin)
+if os.environ.get('CSRF_TRUSTED_ORIGINS'):
+    CSRF_TRUSTED_ORIGINS.extend(
+        origin.strip() for origin in os.environ['CSRF_TRUSTED_ORIGINS'].split(',') if origin.strip()
+    )
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 
 
 # Application definition
@@ -75,19 +109,31 @@ WSGI_APPLICATION = 'fisatlab.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'OPTIONS': {
-            'options': '-c search_path=timetable'
-        },
-        'NAME': 'fisatdb',  # Your database name
-        'USER': 'fisat',  # Your database user
-        'PASSWORD': 'pwdfisat',  # Your database password
-        'HOST': 'localhost',  # Set to empty string for localhost
-        'PORT': '',  # Set to empty string for default
+DATABASE_URL = os.environ.get('DATABASE_URL') or os.environ.get('POSTGRES_URL')
+if DATABASE_URL:
+    _db_config = dj_database_url.parse(DATABASE_URL, conn_max_age=0)
+    _db_schema = os.environ.get('DB_SCHEMA')
+    if _db_schema:
+        _options = _db_config.setdefault('OPTIONS', {})
+        _existing_opts = _options.get('options', '')
+        if 'search_path' not in _existing_opts:
+            _options['options'] = f'{_existing_opts} -c search_path={_db_schema}'.strip()
+    DATABASES = {'default': _db_config}
+else:
+    _db_schema = os.environ.get('DB_SCHEMA', 'timetable')
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'OPTIONS': {
+                'options': f'-c search_path={_db_schema}'
+            } if _db_schema else {},
+            'NAME': os.environ.get('DB_NAME', 'fisatdb'),  # Your database name
+            'USER': os.environ.get('DB_USER', 'fisat'),  # Your database user
+            'PASSWORD': os.environ.get('DB_PASSWORD', 'pwdfisat'),  # Your database password
+            'HOST': os.environ.get('DB_HOST', 'localhost'),  # Set to empty string for localhost
+            'PORT': os.environ.get('DB_PORT', ''),  # Set to empty string for default
+        }
     }
-}
 
 
 # Password validation
@@ -124,7 +170,8 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.0/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
