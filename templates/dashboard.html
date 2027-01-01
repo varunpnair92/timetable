@@ -1293,7 +1293,7 @@
                         <span class="icon">📥</span>
                         Download Allotment DB (CSV)
                     </a>
-                    <a href="{% url 'workload_excel' %}" class="link-item">
+                    <a href="#" onclick="showWorkloadModal(); return false;" class="link-item">
                         <span class="icon">📥</span>
                         Download Workload Excel
                     </a>
@@ -3640,6 +3640,42 @@ function triggerDownload() {
     
     window.location.href = url + "?heading=" + heading + "&orientation=" + orientation;
     document.getElementById('downloadModal').style.display = 'none';
+}
+</script>
+
+<!-- Workload Export Options Modal -->
+<div id="workloadModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-content-card" style="max-width: 440px;">
+        <div class="modal-header">
+            <h3>Workload Excel Options</h3>
+            <button class="modal-close-btn" onclick="document.getElementById('workloadModal').style.display='none'">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div style="margin-bottom: 16px;">
+                <label style="font-weight:bold; display:block; margin-bottom:6px;">Unallotted Subjects (No Staff Assigned):</label>
+                <select id="wl_include_unassigned" class="form-input" style="width:100%;">
+                    <option value="0" selected>Exclude unallotted subjects (Course Workload = Staff Workload)</option>
+                    <option value="1">Include unallotted subjects (show under UNASSIGNED)</option>
+                </select>
+            </div>
+            <p style="margin:0; font-size:0.85rem; color: var(--text-muted);">
+                Split-hour sessions use each staff member's actual assigned hours in both sheets.
+            </p>
+        </div>
+        <div class="modal-footer">
+            <button class="modal-btn" onclick="document.getElementById('workloadModal').style.display='none'">Cancel</button>
+            <button class="modal-btn modal-btn-primary" onclick="triggerWorkloadDownload()">Download</button>
+        </div>
+    </div>
+</div>
+<script>
+function showWorkloadModal() {
+    document.getElementById('workloadModal').style.display = 'flex';
+}
+function triggerWorkloadDownload() {
+    var includeUnassigned = document.getElementById('wl_include_unassigned').value;
+    window.location.href = "{% url 'workload_excel' %}?include_unassigned=" + encodeURIComponent(includeUnassigned);
+    document.getElementById('workloadModal').style.display = 'none';
 }
 </script>
 

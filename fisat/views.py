@@ -1614,7 +1614,7 @@ def download_staff_allotment_csv(request):
             e.subject.class_name,
             e.subject.LAB,
             e.subject.get_day_display(),
-            e.subject.allotted_hours
+            e.get_effective_hours_str()
         ])
 
     return response
@@ -1935,7 +1935,7 @@ def get_staff_day_load(request, staff_id, day):
     for e in entries:
         result.append({
             "subject": e.subject.subject_name,
-            "hours": e.subject.allotted_hours
+            "hours": e.get_effective_hours_str()
         })
 
     return JsonResponse({"entries": result})
@@ -2425,7 +2425,7 @@ def apply_ai_allocation(request):
             adj_hours = set(adjusted_hour(h) for h in hours)
             clash = False
             for e in existing:
-                ex_hours = set(adjusted_hour(int(h)) for h in e.subject.allotted_hours.split(','))
+                ex_hours = set(adjusted_hour(int(h)) for h in e.get_effective_hours_str().split(',') if h.strip())
                 if adj_hours.intersection(ex_hours):
                     clash = True
                     break
@@ -2682,6 +2682,11 @@ import xlsxwriter
 from collections import defaultdict
 def export_final_workload(request):
     dp = get_current_period(request)
+    include_unassigned = request.GET.get("include_unassigned", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
     response = HttpResponse(
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -2695,6 +2700,16 @@ def export_final_workload(request):
 
     header = workbook.add_format({'bold': True})
     right = workbook.add_format({'align': 'right'})
+
+    entries = list(
+        TimetableEntry.objects
+        .filter(subject__period=dp)
+        .select_related("staff", "subject")
+        .order_by("staff__name")
+    )
+    entries_by_subject = defaultdict(list)
+    for entry in entries:
+        entries_by_subject[entry.subject_id].append(entry)
 
     # =====================================================================
     # SHEET 1 — SUBJECT WISE WITH BREAKDOWN
@@ -2715,19 +2730,24 @@ def export_final_workload(request):
         staff_hours = defaultdict(int)
 
         for slot in slots:
-            hrs = len(slot.allotted_hours.split(","))
+            slot_hours = [h.strip() for h in (slot.allotted_hours or "").split(",") if h.strip()]
+            assigned = entries_by_subject.get(slot.id, [])
+            covered_hours = set()
 
-            assigned = (
-                TimetableEntry.objects
-                .filter(subject=slot)
-                .select_related("staff")
-            )
+            for e in assigned:
+                eff_hours = [h.strip() for h in e.get_effective_hours_str().split(",") if h.strip()]
+                staff_hours[e.staff.name] += len(eff_hours)
+                covered_hours.update(eff_hours)
 
-            if assigned.exists():
-                for e in assigned:
-                    staff_hours[e.staff.name] += hrs
-            else:
-                staff_hours["UNASSIGNED"] += hrs
+            if include_unassigned:
+                unassigned_hrs = len([h for h in slot_hours if h not in covered_hours])
+                if not assigned and unassigned_hrs == 0:
+                    unassigned_hrs = len(slot_hours)
+                if unassigned_hrs > 0:
+                    staff_hours["UNASSIGNED"] += unassigned_hrs
+
+        if not staff_hours:
+            continue
 
         vals = list(staff_hours.values())
 
@@ -2762,13 +2782,6 @@ def export_final_workload(request):
 
     # Build grouped map
     staff_map = defaultdict(lambda: defaultdict(int))
-
-    entries = (
-        TimetableEntry.objects
-        .filter(subject__period=dp)
-        .select_related("staff", "subject")
-        .order_by("staff__name")
-    )
 
     for e in entries:
         hrs = len([h for h in e.get_effective_hours_str().split(",") if h.strip()])
